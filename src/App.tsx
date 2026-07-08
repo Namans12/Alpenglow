@@ -1,3 +1,5 @@
+import { RealTimeLandscape } from './RealTimeLandscape'
+
 export default function App() {
-  return <div>daynight</div>
+  return <RealTimeLandscape style={{ position: 'fixed', inset: 0 }} />
 }
