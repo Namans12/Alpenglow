@@ -79,6 +79,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    globals: true, // Testing Library auto-cleanup needs a global afterEach
   },
 })
 ```
@@ -1231,6 +1232,10 @@ git commit -m "feat: useSceneTime hook with real clock and scrub mode"
 
 `src/layers/celestial.test.tsx`:
 
+Queries must be scoped to each render's own container — RTL's returned queries
+bind to `document.body`, so with multiple `render()` calls in one test they
+would see earlier renders' DOM.
+
 ```tsx
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
@@ -1240,7 +1245,10 @@ import { Sky } from './Sky'
 import { ShootingStar, Stars } from './Stars'
 import { Sun } from './Sun'
 
-const inSvg = (el: ReactElement) => render(<svg>{el}</svg>)
+const inSvg = (el: ReactElement) => render(<svg>{el}</svg>).container
+
+const byTestId = (root: HTMLElement, id: string) =>
+  root.querySelector(`[data-testid="${id}"]`)
 
 const palette = {
   top: '#02030a',
@@ -1252,7 +1260,7 @@ const palette = {
 
 describe('Sky', () => {
   it('renders a full-canvas gradient rect', () => {
-    const { container } = inSvg(<Sky palette={palette} />)
+    const container = inSvg(<Sky palette={palette} />)
     const rect = container.querySelector('rect')
     expect(rect?.getAttribute('fill')).toContain('url(')
     expect(container.querySelectorAll('stop').length).toBe(3)
@@ -1261,18 +1269,17 @@ describe('Sky', () => {
 
 describe('Stars', () => {
   it('hides completely in daylight', () => {
-    const { queryByTestId } = inSvg(<Stars opacity={0} />)
-    expect(queryByTestId('stars')).toBeNull()
+    expect(byTestId(inSvg(<Stars opacity={0} />), 'stars')).toBeNull()
   })
 
   it('renders many twinkling stars at night', () => {
-    const { getByTestId } = inSvg(<Stars opacity={0.9} />)
-    expect(getByTestId('stars').querySelectorAll('circle').length).toBeGreaterThan(80)
+    const stars = byTestId(inSvg(<Stars opacity={0.9} />), 'stars')
+    expect(stars!.querySelectorAll('circle').length).toBeGreaterThan(80)
   })
 
   it('shooting star only appears when active', () => {
-    expect(inSvg(<ShootingStar active={false} />).queryByTestId('shooting-star')).toBeNull()
-    expect(inSvg(<ShootingStar active={true} />).queryByTestId('shooting-star')).toBeTruthy()
+    expect(byTestId(inSvg(<ShootingStar active={false} />), 'shooting-star')).toBeNull()
+    expect(byTestId(inSvg(<ShootingStar active={true} />), 'shooting-star')).toBeTruthy()
   })
 })
 
@@ -1280,8 +1287,8 @@ describe('Sun', () => {
   it('renders core and glow when visible, nothing when set', () => {
     const up = { elevationDeg: 45, x: 0.5, y: 0.3, visible: true }
     const down = { elevationDeg: -20, x: 0.5, y: 0.95, visible: false }
-    expect(inSvg(<Sun sun={up} />).getByTestId('sun').querySelectorAll('circle').length).toBe(2)
-    expect(inSvg(<Sun sun={down} />).queryByTestId('sun')).toBeNull()
+    expect(byTestId(inSvg(<Sun sun={up} />), 'sun')!.querySelectorAll('circle').length).toBe(2)
+    expect(byTestId(inSvg(<Sun sun={down} />), 'sun')).toBeNull()
   })
 })
 
@@ -1290,11 +1297,11 @@ describe('Moon', () => {
 
   it('renders when up and lit, hides when below horizon or new', () => {
     const full = { ...base, phase: 0.5, illumination: 1 }
-    expect(inSvg(<Moon moon={full} skyTop="#02030a" />).queryByTestId('moon')).toBeTruthy()
+    expect(byTestId(inSvg(<Moon moon={full} skyTop="#02030a" />), 'moon')).toBeTruthy()
     const newMoon = { ...base, phase: 0.001, illumination: 0.001 }
-    expect(inSvg(<Moon moon={newMoon} skyTop="#02030a" />).queryByTestId('moon')).toBeNull()
+    expect(byTestId(inSvg(<Moon moon={newMoon} skyTop="#02030a" />), 'moon')).toBeNull()
     const setMoon = { ...base, visible: false, phase: 0.5, illumination: 1 }
-    expect(inSvg(<Moon moon={setMoon} skyTop="#02030a" />).queryByTestId('moon')).toBeNull()
+    expect(byTestId(inSvg(<Moon moon={setMoon} skyTop="#02030a" />), 'moon')).toBeNull()
   })
 })
 ```
@@ -1440,7 +1447,7 @@ export function Moon({
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/layers/celestial.test.tsx`
-Expected: 7 passed.
+Expected: 6 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -1470,6 +1477,9 @@ git commit -m "feat: sky, stars, sun and moon layers"
 
 `src/layers/terrain.test.tsx`:
 
+Queries are scoped to each render's own container (RTL's returned queries bind
+to `document.body` and would see earlier renders within the same test).
+
 ```tsx
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
@@ -1479,21 +1489,22 @@ import { House } from './House'
 import { Mountains } from './Mountains'
 import { Trees } from './Trees'
 
-const inSvg = (el: ReactElement) => render(<svg>{el}</svg>)
+const inSvg = (el: ReactElement) => render(<svg>{el}</svg>).container
+
+const byTestId = (root: HTMLElement, id: string) =>
+  root.querySelector(`[data-testid="${id}"]`)
 
 describe('Mountains', () => {
   it('renders three silhouette layers', () => {
-    const { getByTestId } = inSvg(<Mountains lightIntensity={1} ambient="#ffffff" />)
-    expect(getByTestId('mountains').querySelectorAll('path').length).toBe(3)
+    const mountains = byTestId(inSvg(<Mountains lightIntensity={1} ambient="#ffffff" />), 'mountains')
+    expect(mountains!.querySelectorAll('path').length).toBe(3)
   })
 
   it('is darker at night than at noon', () => {
-    const day = inSvg(<Mountains lightIntensity={1} ambient="#ffffff" />)
-      .getByTestId('mountains')
+    const day = byTestId(inSvg(<Mountains lightIntensity={1} ambient="#ffffff" />), 'mountains')!
       .querySelector('path')!
       .getAttribute('fill')!
-    const night = inSvg(<Mountains lightIntensity={0.05} ambient="#1b2440" />)
-      .getByTestId('mountains')
+    const night = byTestId(inSvg(<Mountains lightIntensity={0.05} ambient="#1b2440" />), 'mountains')!
       .querySelector('path')!
       .getAttribute('fill')!
     const lum = (hex: string) =>
@@ -1504,42 +1515,38 @@ describe('Mountains', () => {
 
 describe('Trees', () => {
   it('renders a stand of pines', () => {
-    const { getByTestId } = inSvg(<Trees lightIntensity={1} />)
-    expect(getByTestId('trees').querySelectorAll('polygon').length).toBeGreaterThan(5)
+    const trees = byTestId(inSvg(<Trees lightIntensity={1} />), 'trees')
+    expect(trees!.querySelectorAll('polygon').length).toBeGreaterThan(5)
   })
 })
 
 describe('House', () => {
   it('windows glow when lit and dim in daylight', () => {
-    const lit = inSvg(<House windowsLit={true} lightIntensity={0.05} campfire={false} />)
-    const litWindow = lit.getByTestId('house').querySelector('.rtl-window')!
-    expect(Number(litWindow.getAttribute('opacity'))).toBeGreaterThan(0.5)
-    const day = inSvg(<House windowsLit={false} lightIntensity={1} campfire={false} />)
-    const dayWindow = day.getByTestId('house').querySelector('.rtl-window')!
-    expect(Number(dayWindow.getAttribute('opacity'))).toBeLessThan(0.2)
+    const lit = byTestId(inSvg(<House windowsLit={true} lightIntensity={0.05} campfire={false} />), 'house')
+    expect(Number(lit!.querySelector('.rtl-window')!.getAttribute('opacity'))).toBeGreaterThan(0.5)
+    const day = byTestId(inSvg(<House windowsLit={false} lightIntensity={1} campfire={false} />), 'house')
+    expect(Number(day!.querySelector('.rtl-window')!.getAttribute('opacity'))).toBeLessThan(0.2)
   })
 
   it('campfire appears only when requested', () => {
     expect(
-      inSvg(<House windowsLit={true} lightIntensity={0.05} campfire={true} />).queryByTestId('campfire'),
+      byTestId(inSvg(<House windowsLit={true} lightIntensity={0.05} campfire={true} />), 'campfire'),
     ).toBeTruthy()
     expect(
-      inSvg(<House windowsLit={true} lightIntensity={0.05} campfire={false} />).queryByTestId('campfire'),
+      byTestId(inSvg(<House windowsLit={true} lightIntensity={0.05} campfire={false} />), 'campfire'),
     ).toBeNull()
   })
 })
 
 describe('Clouds', () => {
   it('renders nothing in a perfectly clear sky', () => {
-    expect(inSvg(<Clouds density={0} lightIntensity={1} />).queryByTestId('clouds')).toBeNull()
+    expect(byTestId(inSvg(<Clouds density={0} lightIntensity={1} />), 'clouds')).toBeNull()
   })
 
   it('renders more clouds as density grows', () => {
-    const few = inSvg(<Clouds density={0.3} lightIntensity={1} />)
-      .getByTestId('clouds')
+    const few = byTestId(inSvg(<Clouds density={0.3} lightIntensity={1} />), 'clouds')!
       .querySelectorAll('.rtl-drift').length
-    const many = inSvg(<Clouds density={1} lightIntensity={1} />)
-      .getByTestId('clouds')
+    const many = byTestId(inSvg(<Clouds density={1} lightIntensity={1} />), 'clouds')!
       .querySelectorAll('.rtl-drift').length
     expect(many).toBeGreaterThan(few)
   })
@@ -1742,6 +1749,9 @@ git commit -m "feat: mountains, trees, house and clouds layers"
 
 `src/layers/ambient.test.tsx`:
 
+Queries are scoped to each render's own container (RTL's returned queries bind
+to `document.body` and would see earlier renders within the same test).
+
 ```tsx
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
@@ -1749,57 +1759,61 @@ import { describe, expect, it } from 'vitest'
 import { Birds, Fireflies } from './Ambient'
 import { WeatherLayer } from './WeatherLayer'
 
-const inSvg = (el: ReactElement) => render(<svg>{el}</svg>)
+const inSvg = (el: ReactElement) => render(<svg>{el}</svg>).container
+
+const byTestId = (root: HTMLElement, id: string) =>
+  root.querySelector(`[data-testid="${id}"]`)
 
 describe('Birds', () => {
   it('fly only when active', () => {
-    expect(inSvg(<Birds active={false} />).queryByTestId('birds')).toBeNull()
-    const { getByTestId } = inSvg(<Birds active={true} />)
-    expect(getByTestId('birds').querySelectorAll('.rtl-fly').length).toBe(3)
+    expect(byTestId(inSvg(<Birds active={false} />), 'birds')).toBeNull()
+    const birds = byTestId(inSvg(<Birds active={true} />), 'birds')
+    expect(birds!.querySelectorAll('.rtl-fly').length).toBe(3)
   })
 })
 
 describe('Fireflies', () => {
   it('glow only when active', () => {
-    expect(inSvg(<Fireflies active={false} />).queryByTestId('fireflies')).toBeNull()
-    const { getByTestId } = inSvg(<Fireflies active={true} />)
-    expect(getByTestId('fireflies').querySelectorAll('.rtl-firefly').length).toBe(15)
+    expect(byTestId(inSvg(<Fireflies active={false} />), 'fireflies')).toBeNull()
+    const flies = byTestId(inSvg(<Fireflies active={true} />), 'fireflies')
+    expect(flies!.querySelectorAll('.rtl-firefly').length).toBe(15)
   })
 })
 
 describe('WeatherLayer', () => {
   it('renders no rain when dry', () => {
-    const { getByTestId } = inSvg(
-      <WeatherLayer weather={{ cloudDensity: 0.4, rainIntensity: 0, storm: false }} />,
+    const weather = byTestId(
+      inSvg(<WeatherLayer weather={{ cloudDensity: 0.4, rainIntensity: 0, storm: false }} />),
+      'weather',
     )
-    expect(getByTestId('weather').querySelectorAll('.rtl-rain').length).toBe(0)
+    expect(weather!.querySelectorAll('.rtl-rain').length).toBe(0)
   })
 
   it('rain drop count scales with intensity', () => {
-    const light = inSvg(
-      <WeatherLayer weather={{ cloudDensity: 0.9, rainIntensity: 0.3, storm: false }} />,
-    )
-      .getByTestId('weather')
-      .querySelectorAll('.rtl-rain').length
-    const heavy = inSvg(
-      <WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: false }} />,
-    )
-      .getByTestId('weather')
-      .querySelectorAll('.rtl-rain').length
+    const light = byTestId(
+      inSvg(<WeatherLayer weather={{ cloudDensity: 0.9, rainIntensity: 0.3, storm: false }} />),
+      'weather',
+    )!.querySelectorAll('.rtl-rain').length
+    const heavy = byTestId(
+      inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: false }} />),
+      'weather',
+    )!.querySelectorAll('.rtl-rain').length
     expect(light).toBeGreaterThan(0)
     expect(heavy).toBeGreaterThan(light)
   })
 
   it('lightning flashes only in storms', () => {
     expect(
-      inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: true }} />)
-        .getByTestId('weather')
-        .querySelectorAll('.rtl-lightning').length,
+      byTestId(
+        inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: true }} />),
+        'weather',
+      )!.querySelectorAll('.rtl-lightning').length,
     ).toBe(1)
     expect(
-      inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: false }} />)
-        .getByTestId('weather')
-        .querySelectorAll('.rtl-lightning').length,
+      byTestId(
+        inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: false }} />),
+        'weather',
+      )!.querySelectorAll('.rtl-lightning').length,
     ).toBe(0)
   })
 })
