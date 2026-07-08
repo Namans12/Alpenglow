@@ -22,10 +22,9 @@ export function useSceneTime(): SceneTime {
   const [playSpeed, setPlaySpeed] = useState(0)
 
   useEffect(() => {
-    if (mode !== 'real') return
     const id = setInterval(() => setNow(new Date()), REAL_TICK_MS)
     return () => clearInterval(id)
-  }, [mode])
+  }, [])
 
   useEffect(() => {
     if (mode !== 'scrub' || playSpeed === 0) return
@@ -40,19 +39,19 @@ export function useSceneTime(): SceneTime {
   }, [mode, playSpeed])
 
   const toggleMode = useCallback(() => {
-    setMode((prev) => {
-      if (prev === 'real') {
-        const d = new Date()
-        setScrubMinutes(d.getHours() * 60 + d.getMinutes())
-        return 'scrub'
-      }
+    if (mode === 'real') {
+      const d = new Date()
+      setScrubMinutes(d.getHours() * 60 + d.getMinutes())
+      setMode('scrub')
+    } else {
       setNow(new Date())
-      return 'real'
-    })
-  }, [])
+      setMode('real')
+    }
+  }, [mode])
 
-  // Scrubbing overrides only the time of day; the calendar date stays real,
-  // so seasons and moon phase remain today's.
+  // Scrubbing overrides only the time of day; the calendar date stays real
+  // (kept fresh by the unconditional 30s tick above), so seasons and moon
+  // phase remain today's.
   const date = useMemo(() => {
     if (mode === 'real') return now
     const d = new Date(now)
