@@ -6,5 +6,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    // Testing Library auto-cleanup needs a global afterEach
+    globals: true,
   },
 })
