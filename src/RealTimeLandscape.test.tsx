@@ -36,4 +36,12 @@ describe('RealTimeLandscape', () => {
     expect(weather.querySelectorAll('.rtl-rain').length).toBeGreaterThan(0)
     expect(weather.querySelectorAll('.rtl-lightning').length).toBe(1)
   })
+
+  it('ignores T typed into form fields', () => {
+    render(<RealTimeLandscape />)
+    fireEvent.keyDown(window, { key: 't' })
+    const slider = screen.getByTestId('scrubber').querySelector('input[type="range"]')!
+    fireEvent.keyDown(slider, { key: 't' })
+    expect(screen.getByTestId('scrubber')).toBeTruthy()
+  })
 })

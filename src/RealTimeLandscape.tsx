@@ -32,7 +32,18 @@ export function RealTimeLandscape({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 't' || e.key === 'T') toggleMode()
+      if (e.key !== 't' && e.key !== 'T') return
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      )
+        return
+      toggleMode()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
