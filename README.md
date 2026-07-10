@@ -38,6 +38,19 @@ Give it a sized container (it fills `100%` width/height of its parent).
 | `className` | `string`                                                      | —       | Appended to the root element's class.                |
 | `style`     | `CSSProperties`                                               | —       | Applied to the root element.                         |
 
+## Live weather (demo app)
+
+The demo (`src/App.tsx`) uses the `useLiveWeather()` hook
+(`src/core/liveWeather.ts`): it asks for the browser's location once, then
+polls [Open-Meteo](https://open-meteo.com) (keyless, CORS-enabled) every
+15 minutes and feeds real cloud cover, rain, and thunderstorms into the
+`weather` prop — plus the viewer's real latitude, so the sun's arc matches
+their season. If location is denied or the network fails, the scene simply
+keeps its built-in ambient weather. The component itself never touches the
+network; live weather is strictly opt-in by the host app.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0).
+
 ## Hidden scrubber
 
 Press `T` (ignored while typing in an input, textarea, select, or
