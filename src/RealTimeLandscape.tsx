@@ -1,4 +1,5 @@
 import { useEffect, useMemo, type CSSProperties } from 'react'
+import './rtl.css'
 import { computeScene } from './core/scene'
 import { useSceneTime } from './core/time'
 import type { WeatherState } from './core/weather'
