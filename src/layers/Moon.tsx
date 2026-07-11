@@ -2,25 +2,51 @@ import type { SceneState } from '../core/scene'
 
 export function Moon({
   moon,
-  skyTop,
+  daylight,
+  dim = 1,
 }: {
   moon: SceneState['moon']
-  skyTop: string
+  /** 0..1 — palette lightIntensity; fades the moon in bright skies. */
+  daylight: number
+  /** 0..1 — heavy cloud cover fades the moon out. */
+  dim?: number
 }) {
   if (!moon.visible || moon.illumination < 0.02) return null
   const cx = moon.x * 1600
   const cy = moon.y * 900
   const r = 34
-  // A sky-colored shadow disc slides off the moon as illumination grows:
-  // covering it at new moon, fully clear of it at full moon. Waxing and
-  // waning shadows retreat to opposite sides.
+  // Mask a shadow disc out of the moon: covering it at new moon, fully off
+  // it at full moon. Waxing and waning shadows retreat to opposite sides.
   const direction = moon.phase < 0.5 ? -1 : 1
   const offset = direction * moon.illumination * 2.2 * r
+  const opacity = (1 - daylight * 0.6) * dim
+  if (opacity < 0.05) return null
   return (
-    <g data-testid="moon">
-      <circle cx={cx} cy={cy} r={r * 2.2} fill="#dfe7f7" opacity={0.1} />
-      <circle cx={cx} cy={cy} r={r} fill="#e8ecf5" />
-      <circle cx={cx + offset} cy={cy} r={r} fill={skyTop} opacity={0.94} />
+    <g data-testid="moon" opacity={opacity}>
+      <defs>
+        <radialGradient id="rtl-moon-halo">
+          <stop offset="0%" stopColor="#e8ecf5" stopOpacity="0.28" />
+          <stop offset="55%" stopColor="#e8ecf5" stopOpacity="0.1" />
+          <stop offset="100%" stopColor="#e8ecf5" stopOpacity="0" />
+        </radialGradient>
+        <mask id="rtl-moon-mask">
+          <circle cx={cx} cy={cy} r={r} fill="#ffffff" />
+          <circle cx={cx + offset} cy={cy} r={r} fill="#000000" />
+        </mask>
+      </defs>
+      <circle
+        cx={cx}
+        cy={cy}
+        r={r * 2.8}
+        fill="url(#rtl-moon-halo)"
+        opacity={moon.illumination * (1 - daylight)}
+      />
+      <g mask="url(#rtl-moon-mask)">
+        <circle cx={cx} cy={cy} r={r} fill="#e8ecf5" />
+        <circle cx={cx - 9} cy={cy - 7} r={6} fill="#c9d2e4" opacity="0.5" />
+        <circle cx={cx + 8} cy={cy + 4} r={4} fill="#c9d2e4" opacity="0.45" />
+        <circle cx={cx - 1} cy={cy + 12} r={3} fill="#c9d2e4" opacity="0.4" />
+      </g>
     </g>
   )
 }

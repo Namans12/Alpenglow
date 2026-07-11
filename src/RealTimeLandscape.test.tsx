@@ -30,7 +30,9 @@ describe('RealTimeLandscape', () => {
 
   it('honors an injected weather override', () => {
     render(
-      <RealTimeLandscape weather={{ cloudDensity: 1, rainIntensity: 1, storm: true }} />,
+      <RealTimeLandscape
+        weather={{ cloudDensity: 1, rainIntensity: 1, windSpeed: 1, storm: true }}
+      />,
     )
     const weather = screen.getByTestId('weather')
     expect(weather.querySelectorAll('.rtl-rain').length).toBeGreaterThan(0)

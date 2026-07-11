@@ -20,9 +20,10 @@ export function Birds({ active }: { active: boolean }) {
 }
 
 const rng = mulberry32(555)
+// Fireflies hover over the meadow bank and the near shore.
 const FLIES = Array.from({ length: 15 }, () => ({
-  x: 200 + rng() * 1200,
-  y: 700 + rng() * 150,
+  x: 120 + rng() * 1380,
+  y: 770 + rng() * 110,
   delay: rng() * 6,
   duration: 4 + rng() * 5,
 }))

@@ -26,39 +26,56 @@ describe('Fireflies', () => {
 })
 
 describe('WeatherLayer', () => {
+  const weather = (w: Partial<Parameters<typeof WeatherLayer>[0]['weather']>) => ({
+    cloudDensity: 0.4,
+    rainIntensity: 0,
+    windSpeed: 0.3,
+    storm: false,
+    ...w,
+  })
+
   it('renders no rain when dry', () => {
-    const weather = byTestId(
-      inSvg(<WeatherLayer weather={{ cloudDensity: 0.4, rainIntensity: 0, storm: false }} />),
-      'weather',
-    )
-    expect(weather!.querySelectorAll('.rtl-rain').length).toBe(0)
+    const layer = byTestId(inSvg(<WeatherLayer weather={weather({})} />), 'weather')
+    expect(layer!.querySelectorAll('.rtl-rain').length).toBe(0)
   })
 
   it('rain drop count scales with intensity', () => {
     const light = byTestId(
-      inSvg(<WeatherLayer weather={{ cloudDensity: 0.9, rainIntensity: 0.3, storm: false }} />),
+      inSvg(<WeatherLayer weather={weather({ cloudDensity: 0.9, rainIntensity: 0.3 })} />),
       'weather',
     )!.querySelectorAll('.rtl-rain').length
     const heavy = byTestId(
-      inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: false }} />),
+      inSvg(<WeatherLayer weather={weather({ cloudDensity: 1, rainIntensity: 1 })} />),
       'weather',
     )!.querySelectorAll('.rtl-rain').length
     expect(light).toBeGreaterThan(0)
     expect(heavy).toBeGreaterThan(light)
   })
 
-  it('lightning flashes only in storms', () => {
-    expect(
-      byTestId(
-        inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: true }} />),
+  it('wind slants the rain harder', () => {
+    const slant = (windSpeed: number) => {
+      const layer = byTestId(
+        inSvg(<WeatherLayer weather={weather({ rainIntensity: 1, windSpeed })} />),
         'weather',
-      )!.querySelectorAll('.rtl-lightning').length,
-    ).toBe(1)
-    expect(
-      byTestId(
-        inSvg(<WeatherLayer weather={{ cloudDensity: 1, rainIntensity: 1, storm: false }} />),
-        'weather',
-      )!.querySelectorAll('.rtl-lightning').length,
-    ).toBe(0)
+      )
+      const drop = layer!.querySelector('.rtl-rain')!
+      return Number(drop.getAttribute('x1')) - Number(drop.getAttribute('x2'))
+    }
+    expect(slant(1)).toBeGreaterThan(slant(0))
+  })
+
+  it('storms flash the sky and strike lightning bolts', () => {
+    const storm = byTestId(
+      inSvg(<WeatherLayer weather={weather({ cloudDensity: 1, rainIntensity: 1, storm: true })} />),
+      'weather',
+    )
+    expect(storm!.querySelectorAll('.rtl-lightning').length).toBe(1)
+    expect(storm!.querySelectorAll('[data-testid="bolt"]').length).toBe(2)
+    const calm = byTestId(
+      inSvg(<WeatherLayer weather={weather({ cloudDensity: 1, rainIntensity: 1 })} />),
+      'weather',
+    )
+    expect(calm!.querySelectorAll('.rtl-lightning').length).toBe(0)
+    expect(calm!.querySelectorAll('[data-testid="bolt"]').length).toBe(0)
   })
 })

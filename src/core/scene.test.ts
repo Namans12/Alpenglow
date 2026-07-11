@@ -84,10 +84,23 @@ describe('computeScene', () => {
   })
 
   it('glare peaks near the horizon and vanishes at noon and at night', () => {
-    const sunset = computeScene(new Date(2026, 2, 15, 18, 15))
+    const clear = weather({ cloudDensity: 0 })
+    const sunset = computeScene(new Date(2026, 2, 15, 18, 15), { weather: clear })
     expect(sunset.glare).toBeGreaterThan(0.3)
-    expect(computeScene(noonSummer).glare).toBe(0)
-    expect(computeScene(midnightWinter).glare).toBe(0)
+    expect(computeScene(noonSummer, { weather: clear }).glare).toBe(0)
+    expect(computeScene(midnightWinter, { weather: clear }).glare).toBe(0)
+  })
+
+  it('overcast dims and grays the palette', () => {
+    const clear = computeScene(noonSummer, { weather: weather({ cloudDensity: 0 }) })
+    const storm = computeScene(noonSummer, {
+      weather: weather({ cloudDensity: 1, rainIntensity: 1, windSpeed: 1, storm: true }),
+    })
+    expect(storm.sky.lightIntensity).toBeLessThan(clear.sky.lightIntensity)
+    const blue = (hex: string) => parseInt(hex.slice(5, 7), 16)
+    const saturationProxy = (hex: string) =>
+      Math.abs(blue(hex) - parseInt(hex.slice(1, 3), 16))
+    expect(saturationProxy(storm.sky.sky[0])).toBeLessThan(saturationProxy(clear.sky.sky[0]))
   })
 
   it('cloud mix: clear sky has no stratus, storm is stratus-dominated', () => {

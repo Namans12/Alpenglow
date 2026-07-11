@@ -88,6 +88,78 @@
   transition: opacity 2s ease;
 }
 
+/* slow-turning sun rays (bbox is centered on the sun) */
+@keyframes rtl-rays-kf {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.rtl-rays {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rtl-rays-kf 160s linear infinite;
+}
+
+/* glitter dashes shimmering on the water */
+@keyframes rtl-shimmer-kf {
+  from { opacity: 0.35; transform: scaleX(0.85); }
+  to { opacity: 1; transform: scaleX(1.1); }
+}
+.rtl-shimmer {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rtl-shimmer-kf 1.8s ease-in-out infinite alternate;
+}
+
+/* ripples drifting across the lake */
+@keyframes rtl-ripple-kf {
+  from { transform: translateX(-70px); }
+  to { transform: translateX(70px); }
+}
+.rtl-ripple {
+  animation: rtl-ripple-kf 22s ease-in-out infinite alternate;
+}
+
+/* low fog banks sliding over the water */
+@keyframes rtl-fog-drift-kf {
+  from { transform: translateX(-70px); }
+  to { transform: translateX(70px); }
+}
+.rtl-fog-drift {
+  animation: rtl-fog-drift-kf 34s ease-in-out infinite alternate;
+}
+
+/* chimney smoke: rise, drift with the wind (via --rtl-smoke-drift), fade */
+@keyframes rtl-smoke-kf {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.35); }
+  18% { opacity: 0.3; }
+  100% { opacity: 0; transform: translate(var(--rtl-smoke-drift, 30px), -110px) scale(2); }
+}
+.rtl-smoke {
+  animation: rtl-smoke-kf 5.5s linear infinite;
+}
+
+/* grass and flowers swaying (duration set inline from wind) */
+@keyframes rtl-sway-kf {
+  from { transform: rotate(-4deg); }
+  to { transform: rotate(5deg); }
+}
+.rtl-sway {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: rtl-sway-kf 3s ease-in-out infinite alternate;
+}
+
+/* lightning bolt strikes (offset from the sky flash) */
+@keyframes rtl-bolt-kf {
+  0%, 95.4%, 96.8%, 100% { opacity: 0; }
+  95.8% { opacity: 0.95; }
+  96.2% { opacity: 0.3; }
+  96.5% { opacity: 0.8; }
+}
+.rtl-bolt {
+  animation: rtl-bolt-kf 11s linear infinite;
+}
+
 /* --- dev scrubber ---------------------------------------------------- */
 
 .rtl-scrubber {
@@ -133,7 +205,14 @@
   .rtl-firefly,
   .rtl-rain,
   .rtl-lightning,
-  .rtl-shooting-star {
+  .rtl-shooting-star,
+  .rtl-rays,
+  .rtl-shimmer,
+  .rtl-ripple,
+  .rtl-fog-drift,
+  .rtl-smoke,
+  .rtl-sway,
+  .rtl-bolt {
     animation: none;
   }
 }

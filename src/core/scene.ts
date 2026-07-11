@@ -1,5 +1,5 @@
 import { moonState } from './moon'
-import { clamp, scenePalette, type ScenePalette } from './palette'
+import { clamp, lerpHex, scenePalette, shadeHex, type ScenePalette } from './palette'
 import { clampLat, solarPosition } from './sun'
 import { weatherAt, type WeatherState } from './weather'
 
@@ -61,10 +61,30 @@ export interface SceneState {
 export const DEFAULT_LATITUDE = 28
 export const HORIZON_Y = 0.78
 
+// The scene's visual horizon is the mountain ridgeline (~y 0.48), not the
+// lake: a body at elevation 0° sits on the ridge and sinks behind it.
 function toScreen(hourAngleDeg: number, elevationDeg: number) {
   return {
-    x: clamp(0.5 + hourAngleDeg / 200, 0.03, 0.97),
-    y: clamp(HORIZON_Y - (elevationDeg / 90) * 0.68, 0, 1),
+    x: clamp(0.5 + hourAngleDeg / 220, 0.06, 0.94),
+    y: clamp(0.48 - (elevationDeg / 90) * 0.42, 0.04, 1),
+  }
+}
+
+// Heavy cloud grays and dims the whole world — every layer reads the
+// palette, so blending here propagates the overcast look everywhere.
+function overcast(p: ScenePalette, cloudDensity: number): ScenePalette {
+  if (cloudDensity <= 0.01) return p
+  const t = Math.pow(cloudDensity, 1.4) * 0.55
+  const lightIntensity = p.lightIntensity * (1 - 0.45 * cloudDensity)
+  const gray = shadeHex('#93a0b1', 0.2 + 0.8 * lightIntensity)
+  const mix = (c: string) => lerpHex(c, gray, t)
+  return {
+    sky: p.sky.map(mix) as ScenePalette['sky'],
+    glow: lerpHex(p.glow, gray, t * 0.8),
+    haze: mix(p.haze),
+    ramp: p.ramp.map(mix) as ScenePalette['ramp'],
+    ambient: mix(p.ambient),
+    lightIntensity,
   }
 }
 
@@ -86,7 +106,7 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
   const sun = solarPosition(date, latitude)
   const moon = moonState(date, latitude)
   const weather = config.weather ?? weatherAt(date)
-  const sky = scenePalette(sun.elevationDeg)
+  const sky = overcast(scenePalette(sun.elevationDeg), weather.cloudDensity)
 
   const darkness = clamp((-sun.elevationDeg - 3) / 9, 0, 1)
   const starOpacity = darkness * (1 - weather.cloudDensity * 0.7)
@@ -97,9 +117,10 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
   const moonVisible = moon.elevationDeg > -8
 
   // Glare peaks with the sun on the horizon and fades out by ~20° up
-  // (or 10° below, once the sun is truly gone).
+  // (or 10° below, once the sun is truly gone). Cloud cover mutes it.
   const glare = sunVisible
-    ? clamp(1 - Math.abs(sun.elevationDeg) / 20, 0, 1)
+    ? clamp(1 - Math.abs(sun.elevationDeg) / 20, 0, 1) *
+      clamp(1 - weather.cloudDensity * 0.6, 0, 1)
     : 0
 
   // Whichever body is up lays a light column on the water. Clouds mute it,
