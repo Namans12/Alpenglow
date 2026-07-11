@@ -1,10 +1,16 @@
 # Day & Night — RealTimeLandscape
 
-A fullscreen SVG landscape driven by the real local clock. The sun and moon
-follow real solar and lunar position math for the given latitude, the sky
-palette is keyed off solar elevation, ambient weather (clouds, rain, storms)
-evolves from a seeded deterministic generator, and birds, fireflies, and lit
-house windows animate in as day turns to night.
+A fullscreen, Firewatch-style SVG mountain-lake scene driven by the real
+local clock. The sun (layered glare, anamorphic streak, rotating rays) and
+the moon (true phase, craters, halo) follow real solar and lunar math for
+the given latitude; the whole palette — sky, snow-capped ranges, pine
+forest, meadow, and the lake with its mirrored reflection and glitter
+path — is keyed off solar elevation. A seeded deterministic weather engine
+drives a three-band cloud system (cirrus / cumulus / storm deck), rain that
+slants with the wind, lightning, and dawn fog over the water; wind also
+sways the meadow grass and bends the cabin's chimney smoke. At night the
+cabin windows glow, fireflies rise over the meadow, and the milky way comes
+out on clear skies.
 
 ## Quick start
 
