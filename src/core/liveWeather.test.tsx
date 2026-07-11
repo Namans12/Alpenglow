@@ -4,16 +4,28 @@ import { toWeatherState, useLiveWeather } from './liveWeather'
 
 describe('toWeatherState', () => {
   it('maps WMO weather codes onto rain intensity and storm flag', () => {
-    expect(toWeatherState(0, 10)).toEqual({ cloudDensity: 0.1, rainIntensity: 0, storm: false })
+    expect(toWeatherState(0, 10, 4)).toEqual({
+      cloudDensity: 0.1,
+      rainIntensity: 0,
+      windSpeed: 0.1,
+      storm: false,
+    })
     expect(toWeatherState(53, 60).rainIntensity).toBe(0.3) // drizzle
     expect(toWeatherState(63, 80).rainIntensity).toBe(0.6) // rain
     expect(toWeatherState(81, 90).rainIntensity).toBe(0.8) // showers
-    expect(toWeatherState(95, 100)).toEqual({ cloudDensity: 1, rainIntensity: 1, storm: true })
+    expect(toWeatherState(95, 100, 40)).toEqual({
+      cloudDensity: 1,
+      rainIntensity: 1,
+      windSpeed: 1,
+      storm: true,
+    })
   })
 
-  it('clamps cloud cover into [0, 1]', () => {
+  it('clamps cloud cover and wind into [0, 1]', () => {
     expect(toWeatherState(0, 250).cloudDensity).toBe(1)
     expect(toWeatherState(0, -5).cloudDensity).toBe(0)
+    expect(toWeatherState(0, 50, 120).windSpeed).toBe(1)
+    expect(toWeatherState(0, 50, -3).windSpeed).toBe(0)
   })
 })
 
@@ -40,7 +52,12 @@ describe('useLiveWeather', () => {
     await waitFor(() => expect(result.current.weather).toBeDefined())
 
     expect(result.current.latitude).toBe(51.5)
-    expect(result.current.weather).toEqual({ cloudDensity: 0.9, rainIntensity: 1, storm: true })
+    expect(result.current.weather).toEqual({
+      cloudDensity: 0.9,
+      rainIntensity: 1,
+      windSpeed: 0.25, // wind_speed_10m absent in payload → 10 km/h default
+      storm: true,
+    })
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('api.open-meteo.com'))
   })
 

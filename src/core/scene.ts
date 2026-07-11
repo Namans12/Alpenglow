@@ -1,5 +1,5 @@
 import { moonState } from './moon'
-import { clamp, skyPalette, type SkyPalette } from './palette'
+import { clamp, scenePalette, type ScenePalette } from './palette'
 import { clampLat, solarPosition } from './sun'
 import { weatherAt, type WeatherState } from './weather'
 
@@ -15,13 +15,40 @@ export interface BodyState {
   visible: boolean
 }
 
+export interface CloudMix {
+  /** High thin streaks — prominent in clear/partly-cloudy skies. */
+  cirrus: number
+  /** Puffy mid-level clouds — the workhorse layer. */
+  cumulus: number
+  /** Flat dark deck — overcast and storms. */
+  stratus: number
+  /** Low mist hugging the lake — calm dawns/dusks and rain. */
+  fog: number
+}
+
+export interface Glitter {
+  /** Screen x fraction of the light column on the water. */
+  x: number
+  /** 0..1 — brightness of the glitter path. */
+  strength: number
+  /** True for sun (warm tint), false for moon (cool tint). */
+  warm: boolean
+}
+
 export interface SceneState {
   date: Date
   sun: BodyState
   moon: BodyState & { phase: number; illumination: number }
-  sky: SkyPalette
+  sky: ScenePalette
   starOpacity: number
   weather: WeatherState
+  /** 0..1 — global wind driving grass, smoke, clouds, rain slant. */
+  wind: number
+  /** 0..1 — sun-near-horizon glare boost (drives bloom + flare size). */
+  glare: number
+  clouds: CloudMix
+  /** Light column on the lake from whichever body is up, or null. */
+  glitter: Glitter | null
   flags: {
     isNight: boolean
     isGoldenHour: boolean
@@ -41,33 +68,72 @@ function toScreen(hourAngleDeg: number, elevationDeg: number) {
   }
 }
 
+function cloudMix(weather: WeatherState, sunElevationDeg: number): CloudMix {
+  const d = weather.cloudDensity
+  // Stratus takes over as density approaches overcast; cumulus dominates the
+  // middle; cirrus streaks belong to mostly-clear skies.
+  const stratus = clamp((d - 0.6) / 0.4, 0, 1)
+  const cumulus = clamp((d - 0.1) * 2, 0, 1) * (1 - stratus * 0.8)
+  const cirrus = clamp(0.25 + d * 1.2, 0, 0.8) * (1 - clamp((d - 0.4) / 0.3, 0, 1))
+  const dawnDusk = clamp(1 - Math.abs(sunElevationDeg) / 8, 0, 1)
+  const calm = clamp(1 - weather.windSpeed / 0.45, 0, 1)
+  const fog = clamp(dawnDusk * calm * 0.8 + weather.rainIntensity * 0.25, 0, 1)
+  return { cirrus, cumulus, stratus, fog }
+}
+
 export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
   const latitude = clampLat(config.latitude ?? DEFAULT_LATITUDE)
   const sun = solarPosition(date, latitude)
   const moon = moonState(date, latitude)
   const weather = config.weather ?? weatherAt(date)
-  const sky = skyPalette(sun.elevationDeg)
+  const sky = scenePalette(sun.elevationDeg)
 
   const darkness = clamp((-sun.elevationDeg - 3) / 9, 0, 1)
   const starOpacity = darkness * (1 - weather.cloudDensity * 0.7)
+
+  const sunScreen = toScreen(sun.hourAngleDeg, sun.elevationDeg)
+  const moonScreen = toScreen(moon.hourAngleDeg, moon.elevationDeg)
+  const sunVisible = sun.elevationDeg > -10
+  const moonVisible = moon.elevationDeg > -8
+
+  // Glare peaks with the sun on the horizon and fades out by ~20° up
+  // (or 10° below, once the sun is truly gone).
+  const glare = sunVisible
+    ? clamp(1 - Math.abs(sun.elevationDeg) / 20, 0, 1)
+    : 0
+
+  // Whichever body is up lays a light column on the water. Clouds mute it,
+  // and a fully overcast sky kills it entirely.
+  const cloudMute = clamp(1 - weather.cloudDensity * 1.1, 0, 1)
+  let glitter: Glitter | null = null
+  if (sunVisible && sun.elevationDeg > -2) {
+    glitter = { x: sunScreen.x, strength: clamp(0.35 + glare * 0.65, 0, 1) * cloudMute, warm: true }
+  } else if (moonVisible && moon.illumination > 0.15) {
+    glitter = { x: moonScreen.x, strength: 0.55 * moon.illumination * cloudMute, warm: false }
+  }
+  if (glitter && glitter.strength < 0.05) glitter = null
 
   return {
     date,
     sun: {
       elevationDeg: sun.elevationDeg,
-      ...toScreen(sun.hourAngleDeg, sun.elevationDeg),
-      visible: sun.elevationDeg > -10,
+      ...sunScreen,
+      visible: sunVisible,
     },
     moon: {
       elevationDeg: moon.elevationDeg,
-      ...toScreen(moon.hourAngleDeg, moon.elevationDeg),
-      visible: moon.elevationDeg > -8,
+      ...moonScreen,
+      visible: moonVisible,
       phase: moon.phase,
       illumination: moon.illumination,
     },
     sky,
     starOpacity,
     weather,
+    wind: weather.windSpeed,
+    glare,
+    clouds: cloudMix(weather, sun.elevationDeg),
+    glitter,
     flags: {
       isNight: sun.elevationDeg < -6,
       isGoldenHour: sun.elevationDeg > -4 && sun.elevationDeg < 8,

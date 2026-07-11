@@ -37,8 +37,30 @@ describe('weatherAt', () => {
         expect(w.cloudDensity).toBeLessThanOrEqual(1)
         expect(w.rainIntensity).toBeGreaterThanOrEqual(0)
         expect(w.rainIntensity).toBeLessThanOrEqual(1)
+        expect(w.windSpeed).toBeGreaterThanOrEqual(0)
+        expect(w.windSpeed).toBeLessThanOrEqual(1)
       }
     }
+  })
+
+  it('there is always at least a whisper of wind', () => {
+    for (let day = 1; day <= 30; day++) {
+      expect(weatherAt(new Date(2026, 6, day, 12, 0)).windSpeed).toBeGreaterThan(0.1)
+    }
+  })
+
+  it('storms are windier than clear skies', () => {
+    // Scan for a storm block and a clear block; compare their winds.
+    let stormWind = -1
+    let clearWind = -1
+    for (let day = 1; day <= 90 && (stormWind < 0 || clearWind < 0); day++) {
+      for (let hour = 1; hour < 24; hour += 3) {
+        const w = weatherAt(new Date(2026, 3, day, hour, 30))
+        if (w.storm && w.rainIntensity > 0.9) stormWind = w.windSpeed
+        if (w.cloudDensity < 0.2) clearWind = w.windSpeed
+      }
+    }
+    expect(stormWind).toBeGreaterThan(clearWind)
   })
 
   it('varies across days (not stuck on one condition)', () => {

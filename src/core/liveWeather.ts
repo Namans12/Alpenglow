@@ -4,12 +4,21 @@ import type { WeatherState } from './weather'
 // Maps Open-Meteo's current conditions onto the scene's WeatherState.
 // WMO code ladder: 95+ thunderstorm, 80+ showers (incl. snow showers),
 // 61+ rain/snow, 51+ drizzle. Snow renders as precipitation — the scene
-// has no snow layer.
-export function toWeatherState(code: number, cloudCover: number): WeatherState {
-  const cloudDensity = Math.max(0, Math.min(1, cloudCover / 100))
+// has no snow layer. Wind normalizes ~40 km/h to full strength.
+export function toWeatherState(
+  code: number,
+  cloudCover: number,
+  windKmh = 10,
+): WeatherState {
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
   const rainIntensity =
     code >= 95 ? 1 : code >= 80 ? 0.8 : code >= 61 ? 0.6 : code >= 51 ? 0.3 : 0
-  return { cloudDensity, rainIntensity, storm: code >= 95 }
+  return {
+    cloudDensity: clamp01(cloudCover / 100),
+    rainIntensity,
+    windSpeed: clamp01(windKmh / 40),
+    storm: code >= 95,
+  }
 }
 
 export interface LiveWeather {
@@ -45,16 +54,28 @@ export function useLiveWeather(enabled = true): LiveWeather {
             const url =
               'https://api.open-meteo.com/v1/forecast' +
               `?latitude=${latitude.toFixed(4)}&longitude=${longitude.toFixed(4)}` +
-              '&current=weather_code,cloud_cover'
+              '&current=weather_code,cloud_cover,wind_speed_10m'
             const res = await fetch(url)
             if (!res.ok) return
             const data: unknown = await res.json()
-            const current = (data as { current?: { weather_code?: unknown; cloud_cover?: unknown } })
-              .current
+            const current = (
+              data as {
+                current?: {
+                  weather_code?: unknown
+                  cloud_cover?: unknown
+                  wind_speed_10m?: unknown
+                }
+              }
+            ).current
             if (cancelled || typeof current?.weather_code !== 'number') return
             const cloudCover =
               typeof current.cloud_cover === 'number' ? current.cloud_cover : 50
-            setState({ latitude, weather: toWeatherState(current.weather_code, cloudCover) })
+            const windKmh =
+              typeof current.wind_speed_10m === 'number' ? current.wind_speed_10m : 10
+            setState({
+              latitude,
+              weather: toWeatherState(current.weather_code, cloudCover, windKmh),
+            })
           } catch {
             // network failure: keep whatever we had (ambient fallback)
           }
