@@ -35,6 +35,24 @@ export interface Glitter {
   warm: boolean
 }
 
+/**
+ * Directional key-light state derived from whichever body is up. Graphic,
+ * not physically simulated — it lets terrain facets, snow, clouds, and the
+ * cabin react to whether the light comes from the left, right, or above.
+ */
+export interface LightingState {
+  /** -1 (key light from the left) .. 1 (from the right); ~0 is overhead. */
+  keyX: number
+  /** 0..1 — golden-hour warmth, peaks at the horizon. */
+  warmth: number
+  /** 0..1 — strength of cast shadow / facet contrast. */
+  shadowStrength: number
+  /** 0..1 — edge/rim light, strongest at golden hour and on bright nights. */
+  rimStrength: number
+  /** 0..1 — darkness, drives cool nocturnal fills. */
+  night: number
+}
+
 export interface SceneState {
   date: Date
   sun: BodyState
@@ -49,6 +67,8 @@ export interface SceneState {
   clouds: CloudMix
   /** Light column on the lake from whichever body is up, or null. */
   glitter: Glitter | null
+  /** Directional key-light state shared across terrain, clouds, cabin. */
+  lighting: LightingState
   flags: {
     isNight: boolean
     isGoldenHour: boolean
@@ -134,6 +154,22 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
   }
   if (glitter && glitter.strength < 0.05) glitter = null
 
+  // Directional key light: whichever body is up sets the horizontal key.
+  // The sun's hour angle is negative in the morning (east/left) and
+  // positive in the evening (west/right); at noon it is ~0 (overhead).
+  const keySource = sunVisible
+    ? sun.hourAngleDeg
+    : moonVisible
+      ? moon.hourAngleDeg
+      : 0
+  const lighting: LightingState = {
+    keyX: clamp(keySource / 95, -1, 1),
+    warmth: glare,
+    shadowStrength: clamp(sky.lightIntensity, 0, 1),
+    rimStrength: clamp(Math.max(glare, darkness * 0.35), 0, 1),
+    night: darkness,
+  }
+
   return {
     date,
     sun: {
@@ -155,6 +191,7 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
     glare,
     clouds: cloudMix(weather, sun.elevationDeg),
     glitter,
+    lighting,
     flags: {
       isNight: sun.elevationDeg < -6,
       isGoldenHour: sun.elevationDeg > -4 && sun.elevationDeg < 8,

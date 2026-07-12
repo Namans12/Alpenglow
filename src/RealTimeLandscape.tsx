@@ -17,11 +17,41 @@ import { ShootingStar, Stars } from './layers/Stars'
 import { Sun } from './layers/Sun'
 import { WeatherLayer } from './layers/WeatherLayer'
 
+/**
+ * Static finishing pass: a soft vignette that draws the eye toward the
+ * sun→reflection→cabin path, plus a very restrained grain overlay for the
+ * screen-print tactility. Both are non-animated and cheap to composite.
+ */
+function Finish() {
+  return (
+    <g data-testid="finish" pointerEvents="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="rtl-vignette" cx="0.5" cy="0.46" r="0.75">
+          <stop offset="55%" stopColor="#000000" stopOpacity="0" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.34" />
+        </radialGradient>
+        <filter id="rtl-grain" x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" />
+          <feColorMatrix type="saturate" values="0" />
+        </filter>
+      </defs>
+      <rect width="1600" height="900" fill="url(#rtl-vignette)" />
+      <rect width="1600" height="900" filter="url(#rtl-grain)" opacity="0.045" style={{ mixBlendMode: 'overlay' as const }} />
+    </g>
+  )
+}
+
 export interface RealTimeLandscapeProps {
   latitude?: number
   weather?: WeatherState
   className?: string
   style?: CSSProperties
+  /** Dev preview: park the scene at a fixed minute and hide the scrubber. */
+  devOverride?: {
+    minutes?: number
+    latitude?: number
+    weather?: WeatherState
+  }
 }
 
 export function RealTimeLandscape({
@@ -29,8 +59,13 @@ export function RealTimeLandscape({
   weather,
   className,
   style,
+  devOverride,
 }: RealTimeLandscapeProps) {
-  const time = useSceneTime()
+  const time = useSceneTime(
+    devOverride?.minutes != null
+      ? { initialScrubMinutes: devOverride.minutes }
+      : undefined,
+  )
   const { toggleMode } = time
 
   useEffect(() => {
@@ -53,8 +88,12 @@ export function RealTimeLandscape({
   }, [toggleMode])
 
   const scene = useMemo(
-    () => computeScene(time.date, { latitude, weather }),
-    [time.date, latitude, weather],
+    () =>
+      computeScene(time.date, {
+        latitude: devOverride?.latitude ?? latitude,
+        weather: devOverride?.weather ?? weather,
+      }),
+    [time.date, latitude, weather, devOverride],
   )
 
   return (
@@ -79,18 +118,30 @@ export function RealTimeLandscape({
           wind={scene.wind}
           palette={scene.sky}
           glare={scene.glare}
+          lighting={scene.lighting}
         />
-        <Mountains palette={scene.sky} />
-        <Forest palette={scene.sky} />
-        <Lake palette={scene.sky} glitter={scene.glitter} wind={scene.wind} />
+        <Mountains palette={scene.sky} lighting={scene.lighting} />
+        <Forest palette={scene.sky} lighting={scene.lighting} />
+        <Lake
+          palette={scene.sky}
+          glitter={scene.glitter}
+          wind={scene.wind}
+          lighting={scene.lighting}
+        />
         <Fog amount={scene.clouds.fog} palette={scene.sky} />
         <Meadow palette={scene.sky} wind={scene.wind} />
-        <Cabin palette={scene.sky} windowsLit={scene.flags.windowsLit} wind={scene.wind} />
+        <Cabin
+          palette={scene.sky}
+          windowsLit={scene.flags.windowsLit}
+          wind={scene.wind}
+          lighting={scene.lighting}
+        />
         <Birds active={scene.flags.birdsActive} />
         <Fireflies active={scene.flags.firefliesActive} />
         <WeatherLayer weather={scene.weather} />
+        <Finish />
       </svg>
-      {time.mode === 'scrub' && (
+      {time.mode === 'scrub' && !devOverride && (
         <Scrubber
           minutes={time.scrubMinutes}
           playSpeed={time.playSpeed}

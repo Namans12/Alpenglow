@@ -15,10 +15,17 @@ export interface SceneTime {
 const REAL_TICK_MS = 30_000
 const MINUTES_PER_DAY = 1440
 
-export function useSceneTime(): SceneTime {
+export interface SceneTimeOptions {
+  /** When set, start in scrub mode parked at this minute (dev preview). */
+  initialScrubMinutes?: number
+}
+
+export function useSceneTime(opts: SceneTimeOptions = {}): SceneTime {
   const [now, setNow] = useState(() => new Date())
-  const [mode, setMode] = useState<TimeMode>('real')
-  const [scrubMinutes, setScrubMinutes] = useState(720)
+  const [mode, setMode] = useState<TimeMode>(
+    opts.initialScrubMinutes != null ? 'scrub' : 'real',
+  )
+  const [scrubMinutes, setScrubMinutes] = useState(opts.initialScrubMinutes ?? 720)
   const [playSpeed, setPlaySpeed] = useState(0)
 
   useEffect(() => {

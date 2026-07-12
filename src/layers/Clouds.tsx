@@ -1,22 +1,31 @@
 import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
-import type { CloudMix } from '../core/scene'
+import type { CloudMix, LightingState } from '../core/scene'
 
 const rng = mulberry32(77)
 
-const CIRRUS = Array.from({ length: 4 }, () => ({
-  y: 60 + rng() * 170,
-  w: 380 + rng() * 260,
-  h: 5 + rng() * 4,
-  duration: 170 + rng() * 60,
-  delay: -rng() * 200,
+/**
+ * Cloud lanes drift at different heights and travel extents so the sky
+ * breathes instead of marching in lockstep. Shapes are drawn as smooth
+ * bezier masses (no exposed overlapping ellipses) with a lit top and a
+ * softer, golden-hour-warmed underside.
+ */
+
+const CIRRUS = Array.from({ length: 4 }, (_, i) => ({
+  y: 70 + rng() * 170,
+  w: 360 + rng() * 280,
+  duration: 180 + rng() * 70 + i * 20,
+  delay: -rng() * 220,
+  drift: 0.7 + rng() * 0.5,
 }))
 
-const CUMULUS = Array.from({ length: 6 }, () => ({
-  y: 120 + rng() * 220,
-  scale: 0.7 + rng() * 0.9,
-  duration: 105 + rng() * 70,
-  delay: -rng() * 160,
+const CUMULUS = Array.from({ length: 6 }, (_, i) => ({
+  y: 130 + rng() * 210,
+  scale: 0.75 + rng() * 0.9,
+  duration: 110 + rng() * 70 + i * 14,
+  delay: -rng() * 170,
+  // separate lanes: each cloud travels its own slice of sky
+  lane: i,
 }))
 
 const STRATUS = Array.from({ length: 3 }, () => ({
@@ -27,15 +36,26 @@ const STRATUS = Array.from({ length: 3 }, () => ({
   delay: -rng() * 280,
 }))
 
-function CumulusShape() {
+// A smooth, varied cumulus mass drawn as one bezier silhouette with a broad
+// soft underside and an uneven top — fewer lobes, more variation.
+function CumulusShape({ variant }: { variant: number }) {
+  const paths = [
+    'M-96 18 Q-128 22 -120 -2 Q-124 -28 -86 -22 Q-70 -44 -40 -30 Q-18 -52 6 -36 ' +
+      'Q34 -50 52 -28 Q82 -34 80 -8 Q104 -4 92 20 Q40 30 0 26 Q-50 30 -96 18 Z',
+    'M-90 20 Q-116 16 -104 -6 Q-110 -30 -76 -24 Q-56 -46 -30 -34 Q-6 -50 16 -34 ' +
+      'Q44 -44 60 -20 Q86 -22 84 4 Q96 18 78 22 Q24 28 -8 26 Q-50 28 -90 20 Z',
+    'M-100 14 Q-132 18 -118 -8 Q-120 -32 -82 -26 Q-66 -48 -36 -34 Q-12 -52 14 -38 ' +
+      'Q40 -46 58 -24 Q88 -26 80 0 Q100 14 84 22 Q30 28 -4 26 Q-56 28 -100 14 Z',
+  ]
+  return <path d={paths[variant % paths.length]} />
+}
+
+// A tapered, feathery cirrus streak rather than a rounded bar.
+function CirrusShape({ w }: { w: number }) {
   return (
-    <g>
-      <ellipse cx="0" cy="0" rx="95" ry="30" />
-      <ellipse cx="-60" cy="10" rx="55" ry="22" />
-      <ellipse cx="62" cy="8" rx="62" ry="24" />
-      <ellipse cx="8" cy="-22" rx="52" ry="26" />
-      <ellipse cx="-28" cy="-12" rx="40" ry="22" />
-    </g>
+    <path
+      d={`M0 0 Q${w * 0.3} -4 ${w * 0.55} 0 Q${w * 0.8} 5 ${w} 0 Q${w * 0.82} 6 ${w * 0.5} 3 Q${w * 0.2} 6 0 0 Z`}
+    />
   )
 }
 
@@ -44,40 +64,49 @@ export function CloudSystem({
   wind,
   palette,
   glare = 0,
+  lighting,
 }: {
   clouds: CloudMix
   wind: number
   palette: ScenePalette
   /** Sun-near-horizon glare: lights cloud undersides gold at dawn/dusk. */
   glare?: number
+  lighting: LightingState
 }) {
   const { cirrus, cumulus, stratus } = clouds
   if (cirrus < 0.05 && cumulus < 0.05 && stratus < 0.05) return null
-  // Wind compresses every drift duration: dead calm ≈ base, storm ≈ 1/2.3×.
   const speed = 0.45 + wind * 1.85
   const cumulusCount = Math.round(cumulus * CUMULUS.length)
   const stratusCount = Math.round(stratus * STRATUS.length)
+
   const topLight = shadeHex(
-    lerpHex('#ffffff', palette.glow, 0.2),
+    lerpHex('#ffffff', palette.glow, 0.18),
     0.35 + 0.65 * palette.lightIntensity,
   )
-  // At dawn/dusk the low sun lights cloud bellies gold — the poster moment.
+  // The low sun lights cloud bellies gold — the poster moment.
   const baseShade = lerpHex(
     shadeHex(lerpHex(palette.haze, '#5a6478', 0.3), 0.3 + 0.7 * palette.lightIntensity),
     palette.glow,
     glare * 0.55,
   )
+  const { warmth } = lighting
   return (
     <g data-testid="clouds">
       <defs>
         <linearGradient id="rtl-cumulus-grad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={topLight} />
+          <stop offset="0%" stopColor={lerpHex(topLight, palette.glow, warmth * 0.25)} />
+          <stop offset="62%" stopColor={topLight} />
           <stop offset="100%" stopColor={baseShade} />
+        </linearGradient>
+        <linearGradient id="rtl-stratus-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={shadeHex(baseShade, 0.6)} stopOpacity="0.98" />
+          <stop offset="65%" stopColor={shadeHex(baseShade, 0.7)} stopOpacity="0.75" />
+          <stop offset="100%" stopColor={shadeHex(baseShade, 0.8)} stopOpacity="0" />
         </linearGradient>
       </defs>
 
       {cirrus >= 0.05 && (
-        <g fill={topLight} opacity={cirrus * 0.22}>
+        <g fill={topLight} opacity={cirrus * 0.24}>
           {CIRRUS.map((c, i) => (
             <g
               key={i}
@@ -87,8 +116,12 @@ export function CloudSystem({
                 animationDelay: `${c.delay}s`,
               }}
             >
-              <rect x="0" y={c.y} width={c.w} height={c.h} rx={c.h / 2} />
-              <rect x={c.w * 0.3} y={c.y + c.h + 4} width={c.w * 0.55} height={c.h * 0.7} rx={c.h / 2} />
+              <g transform={`translate(0 ${c.y})`}>
+                <CirrusShape w={c.w} />
+                <g transform={`translate(${c.w * 0.28} 10)`}>
+                  <CirrusShape w={c.w * 0.6} />
+                </g>
+              </g>
             </g>
           ))}
         </g>
@@ -106,7 +139,7 @@ export function CloudSystem({
               }}
             >
               <g transform={`translate(0 ${c.y}) scale(${c.scale})`}>
-                <CumulusShape />
+                <CumulusShape variant={c.lane} />
               </g>
             </g>
           ))}
@@ -115,13 +148,6 @@ export function CloudSystem({
 
       {stratus >= 0.05 && (
         <g data-testid="stratus">
-          <defs>
-            <linearGradient id="rtl-stratus-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={shadeHex(baseShade, 0.6)} stopOpacity="0.98" />
-              <stop offset="65%" stopColor={shadeHex(baseShade, 0.7)} stopOpacity="0.75" />
-              <stop offset="100%" stopColor={shadeHex(baseShade, 0.8)} stopOpacity="0" />
-            </linearGradient>
-          </defs>
           {/* full-width deck pressing down on the scene */}
           <rect
             x="0"
@@ -142,8 +168,9 @@ export function CloudSystem({
                   animationDelay: `${c.delay}s`,
                 }}
               >
-                <rect x="0" y={c.y} width={c.w} height={c.h} rx={c.h / 2} />
-                <rect x={c.w * 0.25} y={c.y + c.h * 0.7} width={c.w * 0.6} height={c.h * 0.6} rx={c.h * 0.3} />
+                <path
+                  d={`M0 ${c.y} Q${c.w * 0.25} ${c.y - 6} ${c.w * 0.5} ${c.y} Q${c.w * 0.75} ${c.y + 6} ${c.w} ${c.y} L${c.w} ${c.y + c.h} Q${c.w * 0.6} ${c.y + c.h + 8} ${c.w * 0.3} ${c.y + c.h} Z`}
+                />
               </g>
             ))}
           </g>

@@ -36,6 +36,18 @@ export function Sky({
           opacity={0.35 + glare * 0.55}
         />
       )}
+      {/* a narrow warm horizon band at golden hour, seated on the ridgeline */}
+      {glare > 0.05 && (
+        <rect
+          x="0"
+          y="418"
+          width="1600"
+          height="46"
+          fill={palette.glow}
+          opacity={glare * 0.22}
+          style={{ mixBlendMode: 'screen' as const }}
+        />
+      )}
     </>
   )
 }

@@ -15,7 +15,7 @@
 /* --- continuous ambient motion ------------------------------------- */
 
 @keyframes rtl-twinkle-kf {
-  from { opacity: 0.25; }
+  from { opacity: var(--rtl-star-base, 0.25); }
   to { opacity: 1; }
 }
 .rtl-twinkle {
@@ -149,6 +149,18 @@
   animation: rtl-sway-kf 3s ease-in-out infinite alternate;
 }
 
+/* a slower, deeper gust layered on selected tufts so the meadow breathes
+   with long calm holds and brief wind accents rather than uniform sway */
+@keyframes rtl-gust-kf {
+  0%, 70%, 100% { transform: rotate(0deg); }
+  78% { transform: rotate(10deg); }
+  86% { transform: rotate(-7deg); }
+  92% { transform: rotate(6deg); }
+}
+.rtl-gust {
+  animation: rtl-gust-kf 11s ease-in-out infinite;
+}
+
 /* lightning bolt strikes (offset from the sky flash) */
 @keyframes rtl-bolt-kf {
   0%, 95.4%, 96.8%, 100% { opacity: 0; }
@@ -212,6 +224,7 @@
   .rtl-fog-drift,
   .rtl-smoke,
   .rtl-sway,
+  .rtl-gust,
   .rtl-bolt {
     animation: none;
   }
