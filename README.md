@@ -71,6 +71,15 @@ All ambient animations (twinkling stars, drifting clouds, flickering
 firelight, birds, fireflies, rain, lightning, shooting stars) are disabled
 when the user's OS has `prefers-reduced-motion: reduce` set.
 
+## Branches
+
+| Branch | Date | Ahead | Contents |
+|---|---|---|---|
+| `master` *(default)* | 2026-07-12 | — | Current |
+| `v2` | 2026-07-12 | +1 | "Cinematic screen-print landscape pass" — 43 files, +1147/−191 |
+
+`v2` is a visual overhaul of the scene with a screen-print aesthetic, and commits rendered snapshots under `docs/snapshots/` (dawn, and other times of day, across desktop / portrait / mobile-landscape / ultrawide) plus `.acentric/testing/visual.md`. Those snapshots make it easy to compare the two looks before choosing.
+
 ## Related Repositories
 
 | Repo | Relationship |
