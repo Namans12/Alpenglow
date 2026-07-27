@@ -70,3 +70,11 @@ again to hide it and return to the live clock.
 All ambient animations (twinkling stars, drifting clouds, flickering
 firelight, birds, fireflies, rain, lightning, shooting stars) are disabled
 when the user's OS has `prefers-reduced-motion: reduce` set.
+
+## Related Repositories
+
+| Repo | Relationship |
+|---|---|
+| [`resume-hero`](https://github.com/Namans12/resume-hero) | Day/night hero scene driven by a pull-cord lamp — same idea, raster art instead of SVG |
+| [`Portfolio_resume`](https://github.com/Namans12/Portfolio_resume) | Portfolio site with an animated sun/moon theme toggle |
+| [`projects-library`](https://github.com/Namans12/projects-library) | CSS scroll-driven animation experiment |
