@@ -7,11 +7,13 @@ import { Birds, Fireflies } from './layers/Ambient'
 import { CloudSystem } from './layers/Clouds'
 import { Forest } from './layers/Forest'
 import { GodRays } from './layers/GodRays'
+import { Halo22 } from './layers/Halo'
 import { Cabin } from './layers/House'
 import { Fog, Lake } from './layers/Lake'
 import { Meadow } from './layers/Meadow'
 import { Moon } from './layers/Moon'
 import { Mountains } from './layers/Mountains'
+import { Rainbow } from './layers/Rainbow'
 import { Scrubber } from './layers/Scrubber'
 import { Sky } from './layers/Sky'
 import { ShootingStar, Stars } from './layers/Stars'
@@ -120,6 +122,14 @@ export function RealTimeLandscape({
           daylight={scene.sky.lightIntensity}
           dim={1 - scene.weather.cloudDensity * 0.75}
         />
+        {scene.moon.visible && scene.moon.illumination > 0.15 && (
+          <Halo22
+            cx={scene.moon.x * 1600}
+            cy={scene.moon.y * 900}
+            strength={scene.optics.halo22}
+            warm={false}
+          />
+        )}
         <Sun
           sun={scene.sun}
           glare={scene.glare}
@@ -127,6 +137,14 @@ export function RealTimeLandscape({
           dim={1 - scene.weather.cloudDensity * 0.8}
           cloudDensity={scene.weather.cloudDensity}
         />
+        {scene.sun.visible && (
+          <Halo22
+            cx={scene.sun.x * 1600}
+            cy={scene.sun.y * 900}
+            strength={scene.optics.halo22}
+            warm
+          />
+        )}
         <GodRays
           optics={scene.optics}
           palette={scene.sky}
@@ -142,7 +160,12 @@ export function RealTimeLandscape({
           sunElevationDeg={scene.sun.elevationDeg}
           windDirX={scene.weather.windDirX ?? 1}
         />
-        <Mountains palette={scene.sky} lighting={scene.lighting} />
+        <Rainbow rainbow={scene.optics.rainbow} />
+        <Mountains
+          palette={scene.sky}
+          lighting={scene.lighting}
+          snowLineFrac={scene.weather.snowLineFrac}
+        />
         <Forest
           palette={scene.sky}
           lighting={scene.lighting}
@@ -157,12 +180,17 @@ export function RealTimeLandscape({
           windowsLit={scene.flags.windowsLit}
         />
         <Fog amount={scene.clouds.fog} palette={scene.sky} />
-        <Meadow palette={scene.sky} wind={scene.wind} />
+        <Meadow
+          palette={scene.sky}
+          wind={scene.wind}
+          snowCover={scene.weather.snowCover ?? 0}
+        />
         <Cabin
           palette={scene.sky}
           windowsLit={scene.flags.windowsLit}
           wind={scene.wind}
           lighting={scene.lighting}
+          snowCover={scene.weather.snowCover ?? 0}
         />
         <Birds active={scene.flags.birdsActive} />
         <Fireflies active={scene.flags.firefliesActive} />

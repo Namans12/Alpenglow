@@ -5,6 +5,13 @@
 // The build is served over HTTP by `vite preview` rather than opened from
 // disk: Vite emits an ES module, and `<script type="module">` is blocked by
 // CORS on the file:// scheme, so a file:// load renders a blank page.
+//
+// The server is spawned with `shell: true` (needed to resolve `npx` on
+// Windows), which means its PID is the cmd.exe wrapper, not vite itself.
+// `child.kill()` only signals that wrapper — the real vite process it
+// spawned is left orphaned, still holding the port, so every subsequent run
+// has to fight a zombie from the last one. `killServer` below tears down the
+// whole process tree instead.
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -22,6 +29,21 @@ const SCENES = [
   { name: 'night-clear', q: 't=0&lat=28&clouds=0&rain=0&wind=0.1&storm=0' },
   { name: 'overcast-rain', q: 't=720&lat=28&clouds=0.9&rain=0.7&wind=0.6&storm=0' },
   { name: 'storm', q: 't=720&lat=28&clouds=1&rain=1&wind=1&storm=1' },
+  // Hero scenes for the optical/seasonal art added after the v2 pass — each
+  // exercises a feature that only appears under a specific precondition.
+  {
+    name: 'rainbow-shower',
+    q: 't=390&lat=28&clouds=0.5&rain=0.5&wind=0.2&showery=1&directFrac=0.65&kind=rain',
+  },
+  { name: 'halo-cirrus', q: 't=720&lat=28&clouds=0.35&cirrus=0.85&stratus=0.05&wind=0.1' },
+  {
+    name: 'snowy-peaks-dusted-ground',
+    q: 't=720&lat=28&clouds=0.1&wind=0.1&snowLineFrac=0.05&snowCover=0.7',
+  },
+  {
+    name: 'snowfall-dusk',
+    q: 't=1080&lat=28&clouds=0.6&wind=0.15&kind=snow&snowIntensity=0.6&snowLineFrac=0.02&snowCover=0.85',
+  },
 ]
 
 const SIZES = [
@@ -38,6 +60,16 @@ const server = spawn(
   ['vite', 'preview', '--port', String(PORT), '--strictPort'],
   { cwd: root, shell: true, stdio: ['ignore', 'ignore', 'inherit'] },
 )
+
+function killServer() {
+  if (!server.pid) return
+  if (process.platform === 'win32') {
+    // /t kills the whole tree (cmd.exe -> node -> vite); /f forces it.
+    spawn('taskkill', ['/pid', String(server.pid), '/t', '/f'], { stdio: 'ignore' })
+  } else {
+    server.kill()
+  }
+}
 
 async function waitForServer(timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
@@ -87,5 +119,5 @@ try {
   console.log('done')
 } finally {
   await browser?.close()
-  server.kill()
+  killServer()
 }

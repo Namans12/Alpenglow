@@ -1,5 +1,6 @@
-import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { clamp, lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
+import { buildBough } from './foreground'
 import { bankY, MEADOW_PATH } from './geometry'
 
 const rng = mulberry32(424)
@@ -39,20 +40,54 @@ const ROCKS = [
   { x: 1470, y: 862, rx: 26, ry: 12 },
 ]
 
-export function Meadow({ palette, wind }: { palette: ScenePalette; wind: number }) {
-  const grass = lerpHex(palette.ramp[4], '#ffffff', 0.16)
+// Scattered ground-snow patches, thicker toward the shaded cluster stretches.
+const SNOW_PATCHES = TUFT_CLUSTERS.flatMap((cx, i) => [
+  { x: cx + (rng() - 0.5) * 90, y: bankY(cx) + 14 + rng() * 26, rx: 30 + rng() * 26, ry: 9 + rng() * 6, seed: i },
+])
+
+// Two foreground boughs, built once at module load: a large one dipping from
+// the top-left corner, a smaller second layer behind it for depth. The old
+// version used single wide triangles evenly spaced on a thick band, which
+// read as a comb; buildBough instead tapers the branch and fans real needle
+// tufts at irregular intervals — see foreground.ts.
+const BOUGH_MAIN = buildBough(710, 210, 70, 1)
+const BOUGH_BACK = buildBough(1911, 150, 96, 1)
+
+export function Meadow({
+  palette,
+  wind,
+  snowCover = 0,
+}: {
+  palette: ScenePalette
+  wind: number
+  /** 0..1 lying snow — whitens the ground and dusts rocks/grass. */
+  snowCover?: number
+}) {
+  const snow = clamp(snowCover, 0, 1)
+  const grassBase = lerpHex(palette.ramp[4], '#ffffff', 0.16)
+  const grass = lerpHex(grassBase, '#eef4fb', snow * 0.7)
+  const groundFill = lerpHex(palette.ramp[4], '#eef4fb', snow * 0.65)
+  const snowTint = lerpHex('#ffffff', palette.haze, 0.15)
   const swayDuration = 3.6 - wind * 2.2
   const dockWood = shadeHex('#5b4230', 0.25 + 0.65 * palette.lightIntensity)
+
+  // Rocks read as stone — not a darkened tint of the grass colour, which is
+  // what made them look like mud puddles or shadow smudges on the bank.
+  const stone = shadeHex(lerpHex('#9a9a92', palette.ambient, 0.2), 0.32 + 0.68 * palette.lightIntensity)
+  const stoneHighlight = lerpHex(stone, '#ffffff', 0.35)
+
+  const boughFill = shadeHex(palette.ramp[3], 0.22)
+
   return (
     <g data-testid="meadow">
-      <path d={MEADOW_PATH} fill={palette.ramp[4]} />
-      {/* bank edge highlight, warmed at golden hour */}
+      <path d={MEADOW_PATH} fill={groundFill} />
+      {/* bank edge highlight, warmed at golden hour, whitened under snow */}
       <path
         d={MEADOW_PATH}
         fill="none"
-        stroke={lerpHex(palette.ramp[4], palette.glow, 0.3)}
-        strokeWidth="2.5"
-        opacity="0.35"
+        stroke={snow > 0.15 ? snowTint : lerpHex(palette.ramp[4], palette.glowCore, 0.3)}
+        strokeWidth={snow > 0.15 ? 4 + snow * 3 : 2.5}
+        opacity={snow > 0.15 ? 0.5 + snow * 0.3 : 0.35}
       />
 
       {/* dock in perspective reaching out over the water */}
@@ -66,10 +101,42 @@ export function Meadow({ palette, wind }: { palette: ScenePalette; wind: number 
         <rect x="644" y="820" width="5" height="26" />
         <rect x="728" y="820" width="5" height="30" />
         <rect x="812" y="820" width="5" height="34" />
+        {snow > 0.25 && (
+          <rect x="600" y="808" width="260" height="4" fill={snowTint} opacity={snow * 0.7} />
+        )}
       </g>
 
       {ROCKS.map((r, i) => (
-        <ellipse key={i} cx={r.x} cy={r.y} rx={r.rx} ry={r.ry} fill={shadeHex(palette.ramp[4], 0.55)} />
+        <g key={i}>
+          {/* grounding shadow so the stone reads as sitting ON the bank */}
+          <ellipse
+            cx={r.x}
+            cy={r.y + r.ry * 0.55}
+            rx={r.rx * 1.05}
+            ry={r.ry * 0.4}
+            fill="#000000"
+            opacity={0.18}
+          />
+          <ellipse cx={r.x} cy={r.y} rx={r.rx} ry={r.ry} fill={stone} />
+          <ellipse
+            cx={r.x - r.rx * 0.3}
+            cy={r.y - r.ry * 0.3}
+            rx={r.rx * 0.4}
+            ry={r.ry * 0.35}
+            fill={stoneHighlight}
+            opacity={0.6}
+          />
+          {snow > 0.2 && (
+            <ellipse
+              cx={r.x}
+              cy={r.y - r.ry * 0.45}
+              rx={r.rx * 0.72}
+              ry={r.ry * 0.32}
+              fill={snowTint}
+              opacity={snow * 0.85}
+            />
+          )}
+        </g>
       ))}
 
       {/* clustered swaying grass */}
@@ -88,48 +155,62 @@ export function Meadow({ palette, wind }: { palette: ScenePalette; wind: number 
         ))}
       </g>
 
-      {/* wildflowers */}
-      <g>
-        {FLOWERS.map((f, i) => (
-          <g key={i} transform={`translate(${f.x} ${f.y})`}>
-            <g
-              className="rtl-sway"
-              style={{ animationDuration: `${swayDuration + 0.6}s`, animationDelay: `-${f.delay}s` }}
-            >
-              <line x1="0" y1="0" x2="0" y2="-14" stroke={grass} strokeWidth="1.5" />
-              <circle
-                cx="0"
-                cy="-16"
-                r="3.2"
-                fill={shadeHex(f.color, 0.3 + 0.7 * palette.lightIntensity)}
-              />
-            </g>
-          </g>
-        ))}
-      </g>
+      {/* ground snow patches, pooling around the grass clusters */}
+      {snow > 0.12 && (
+        <g fill={snowTint} opacity={snow * 0.75}>
+          {SNOW_PATCHES.map((p, i) => (
+            <ellipse key={i} cx={p.x} cy={p.y} rx={p.rx} ry={p.ry} />
+          ))}
+        </g>
+      )}
 
-      {/* foreground framing: a cropped pine bough dipping into the top-left
-          corner, and grass heads at the bottom-right — near-camera silhouettes
-          that sell scale without competing with the focal path. */}
-      <g fill={shadeHex(palette.ramp[4], 0.3)} opacity="0.96">
-        {/* main branch sweeping down from the top-left corner */}
-        <path d="M-24 -10 Q 56 22 156 8 L 162 22 Q 60 42 -22 10 Z" />
-        {/* long thin needle sprays fanning down from the branch */}
-        <path d="M8 4 L 20 -16 L 24 14 Z" />
-        <path d="M30 12 L 46 -10 L 44 22 Z" />
-        <path d="M58 16 L 78 -6 L 70 26 Z" />
-        <path d="M88 16 L 110 -8 L 98 26 Z" />
-        <path d="M118 14 L 142 -6 L 128 26 Z" />
-        {/* a second, smaller bough lower-left for layered framing */}
-        <path d="M-18 70 Q 40 86 96 76 L 100 86 Q 42 98 -20 82 Z" opacity="0.85" />
-        <path d="M6 76 L 16 60 L 22 84 Z" opacity="0.85" />
-        <path d="M34 82 L 48 64 L 50 90 Z" opacity="0.85" />
-        <path d="M62 82 L 80 66 L 74 92 Z" opacity="0.85" />
+      {/* wildflowers — buried once the snow settles in */}
+      {snow < 0.55 && (
+        <g opacity={1 - clamp(snow / 0.55, 0, 1)}>
+          {FLOWERS.map((f, i) => (
+            <g key={i} transform={`translate(${f.x} ${f.y})`}>
+              <g
+                className="rtl-sway"
+                style={{ animationDuration: `${swayDuration + 0.6}s`, animationDelay: `-${f.delay}s` }}
+              >
+                <line x1="0" y1="0" x2="0" y2="-14" stroke={grass} strokeWidth="1.5" />
+                {/* a small four-petal cluster reads as a bloom rather than a
+                    single dot on a stick. */}
+                {[0, 1, 2, 3].map((p) => (
+                  <circle
+                    key={p}
+                    cx={Math.cos((p / 4) * Math.PI * 2) * 2.4}
+                    cy={-16 + Math.sin((p / 4) * Math.PI * 2) * 2.4}
+                    r="2.1"
+                    fill={shadeHex(f.color, 0.3 + 0.7 * palette.lightIntensity)}
+                  />
+                ))}
+                <circle cx="0" cy="-16" r="1.6" fill={shadeHex('#f0d879', 0.4 + 0.6 * palette.lightIntensity)} />
+              </g>
+            </g>
+          ))}
+        </g>
+      )}
+
+      {/* foreground framing: cropped pine boughs dipping into the top-left
+          corner as if shot from beneath the canopy, plus grass heads at the
+          bottom-right — near-camera silhouettes that sell scale without
+          competing with the focal path. */}
+      <g fill={boughFill} opacity="0.95" transform="translate(-6 -18)">
+        <path d={BOUGH_BACK.branch} opacity="0.82" />
+        {BOUGH_BACK.tufts.map((d, i) => (
+          <path key={`bb-${i}`} d={d} opacity="0.82" />
+        ))}
+        <path d={BOUGH_MAIN.branch} transform="translate(-30 24) rotate(14)" />
+        {BOUGH_MAIN.tufts.map((d, i) => (
+          <path key={`bm-${i}`} d={d} transform="translate(-30 24) rotate(14)" />
+        ))}
       </g>
       <g stroke={shadeHex(grass, 0.5)} strokeWidth="3" strokeLinecap="round" fill="none" opacity="0.9">
         <path d="M1600 880 Q 1572 842 1540 822" />
         <path d="M1600 866 Q 1560 838 1518 824" />
         <path d="M1600 852 Q 1548 832 1500 826" />
+        <path d="M1600 838 Q 1566 814 1532 802" />
       </g>
     </g>
   )

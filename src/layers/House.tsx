@@ -1,4 +1,4 @@
-import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { clamp, lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import type { LightingState } from '../core/scene'
 
 /**
@@ -12,15 +12,20 @@ export function Cabin({
   windowsLit,
   wind,
   lighting,
+  snowCover = 0,
 }: {
   palette: ScenePalette
   windowsLit: boolean
   wind: number
   lighting: LightingState
+  /** 0..1 lying snow — caps the roof ridge and chimney. */
+  snowCover?: number
 }) {
   const li = palette.lightIntensity
   const { keyX, warmth, rimStrength } = lighting
   const lit = keyX < 0.08 // key light from the left
+  const snow = clamp(snowCover, 0, 1)
+  const snowTint = lerpHex('#ffffff', palette.haze, 0.15)
 
   const wall = shadeHex(lerpHex('#8a6138', palette.ambient, 0.22), 0.28 + 0.72 * li)
   const wallDark = shadeHex(wall, 0.72)
@@ -56,6 +61,9 @@ export function Cabin({
       {/* chimney behind the roof */}
       <rect x="124" y="-162" width="20" height="66" fill={stone} />
       <rect x="120" y="-168" width="28" height="8" rx="2" fill={shadeHex(stone, 0.8)} />
+      {snow > 0.15 && (
+        <rect x="120" y="-171" width="28" height="3" rx="1.5" fill={snowTint} opacity={0.6 + snow * 0.4} />
+      )}
       {windowsLit && (
         <g data-testid="smoke" opacity="0.65">
           {[0, 1, 2].map((i) => (
@@ -114,6 +122,13 @@ export function Cabin({
       <polygon points="-22,-74 85,-138 192,-74" fill="url(#rtl-roof-grad)" />
       <polygon points="-22,-74 85,-138 85,-74" fill={lit ? roofLit : roofDark} opacity="0.9" />
       <rect x="-24" y="-78" width="220" height="7" rx="3" fill={shadeHex(roof, 0.78)} />
+      {snow > 0.15 && (
+        <polygon
+          points="85,-138 117.1,-118.8 52.9,-118.8"
+          fill={snowTint}
+          opacity={0.5 + snow * 0.45}
+        />
+      )}
       {/* ridge highlight catching the key light */}
       <line
         x1={lit ? -22 : 192}

@@ -232,13 +232,13 @@ export function computeOptics(
       }
     : null
 
-  // --- 22° halo: ice crystals, so high cloud only, and killed by thick cloud.
+  // --- 22° halo: ice-crystal refraction through cirrostratus, killed by
+  // thicker cloud beneath it. This is independent of which body is up — a
+  // bright moon through cirrus makes its own halo just as the sun does — so
+  // it is NOT gated to daytime here; the renderer draws it around whichever
+  // body is actually visible and bright enough to cast one.
   const cirrus = weather.cirrus ?? 0
-  const halo22 = clamp(
-    bell(cirrus, 0.5, 0.34) * clamp(1 - stratus * 2, 0, 1) * (sunElevationDeg > -2 ? 1 : 0),
-    0,
-    1,
-  )
+  const halo22 = clamp(bell(cirrus, 0.5, 0.34) * clamp(1 - stratus * 2, 0, 1), 0, 1)
 
   const smear = clamp((6 - sunElevationDeg) / 8, 0, 1)
   const glare = clamp(1 - Math.abs(sunElevationDeg) / 20, 0, 1)

@@ -1,9 +1,10 @@
-import { lerpHex, type ScenePalette } from '../core/palette'
+import { clamp, lerpHex, type ScenePalette } from '../core/palette'
 import type { LightingState } from '../core/scene'
 import {
   FAR_RANGE_PATH,
   FOOTHILLS_PATH,
   MID_LEFT_FACETS,
+  MID_PEAKS,
   MID_RANGE_PATH,
   MID_RIGHT_FACETS,
   SNOW_CAPS,
@@ -19,11 +20,22 @@ import {
 export function Mountains({
   palette,
   lighting,
+  snowLineFrac = 0.3,
 }: {
   palette: ScenePalette
   lighting: LightingState
+  /** 0..1 from freezing_level_height: 0 = snow at lake level, 1 = bare rock. */
+  snowLineFrac?: number
 }) {
   const { keyX, warmth, shadowStrength, night } = lighting
+  // How much snow survives on the far peaks, as the freezing level rises and
+  // falls with real temperature. Defaults to a permanent-looking snowcap so
+  // the ambient/simulated weather (which has no freezing-level data) keeps
+  // the original always-snowy look.
+  const snowCoverage = clamp(1 - snowLineFrac, 0, 1)
+  // Below this the snow line has retreated far enough to dust the lower,
+  // mid-range peaks too — an unusually cold scene.
+  const midDusting = clamp((0.22 - snowLineFrac) / 0.22, 0, 1)
 
   // Facet color: the lit slope picks up the horizon glow, tinted warmer at
   // golden hour. The away side stays in cool ridge shadow.
@@ -63,19 +75,45 @@ export function Mountains({
       {/* far range */}
       <path d={FAR_RANGE_PATH} fill={palette.ramp[0]} />
 
-      {/* snow fields with cool lee facets beneath */}
-      {SNOW_SHADOW_FACETS.map((d, i) => (
-        <path key={`snow-shade-${i}`} d={d} fill={snowShadow} opacity={0.55} />
-      ))}
-      {SNOW_CAPS.map((d, i) => (
-        <path
-          key={`snow-${i}`}
-          d={d}
-          fill={snowLit}
-          opacity="0.95"
-          data-testid="snow-cap"
-        />
-      ))}
+      {/* Snow fields with cool lee facets beneath. Coverage tracks the real
+          freezing level: as it rises the caps thin and patch rather than
+          simply fading — snow melts unevenly, it doesn't dim uniformly — so
+          low coverage also pulls the fill toward bare rock. */}
+      {snowCoverage > 0.08 && (
+        <>
+          {SNOW_SHADOW_FACETS.map((d, i) => (
+            <path
+              key={`snow-shade-${i}`}
+              d={d}
+              fill={snowShadow}
+              opacity={0.55 * snowCoverage}
+            />
+          ))}
+          {SNOW_CAPS.map((d, i) => (
+            <path
+              key={`snow-${i}`}
+              d={d}
+              fill={lerpHex(palette.ramp[0], snowLit, 0.35 + 0.65 * snowCoverage)}
+              opacity={0.4 + 0.55 * snowCoverage}
+              data-testid="snow-cap"
+            />
+          ))}
+        </>
+      )}
+
+      {/* An unusually cold snow line reaches down onto the mid-range peaks
+          too — a light dusting rather than the far range's full field. */}
+      {midDusting > 0.05 && (
+        <g data-testid="mid-snow-dusting" opacity={midDusting * 0.85}>
+          {MID_PEAKS.map(([px, py], i) => (
+            <polygon
+              key={i}
+              points={`${px},${py} ${px + 20},${py + 16} ${px},${py + 12} ${px - 20},${py + 16}`}
+              fill={snowLit}
+            />
+          ))}
+        </g>
+      )}
 
       {/* distance haze settling into the valley between the ranges */}
       <rect x="0" y="430" width="1600" height="270" fill="url(#rtl-haze-grad)" />

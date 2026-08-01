@@ -149,9 +149,17 @@ export const BANK_POINTS: Array<[number, number]> = [
   [1600, 852],
 ]
 
+// A "C" command needs three coordinate pairs (two control points + an
+// endpoint); the fifth curve below shipped with only two, which is invalid
+// path data. Browsers silently truncate rendering at the parse error rather
+// than throwing, so every page has been drawing a MEADOW_PATH shorter than
+// intended (up through the aborted "C 800 850 900 852" segment) without any
+// visible symptom — until something (a pageerror listener, DevTools) surfaces
+// the console warning. Closed the curve to (900, 852) to match the following
+// "L980 852" flat stretch.
 export const MEADOW_PATH =
   'M0 900 L0 768 C 60 764 120 760 180 760 C 240 760 320 764 380 770 ' +
-  'C 440 776 500 788 560 800 C 620 812 680 830 740 840 C 800 850 900 852 ' +
+  'C 440 776 500 788 560 800 C 620 812 680 830 740 840 C 800 850 860 852 900 852 ' +
   'L980 852 C 1080 852 1180 846 1280 844 C 1400 842 1520 848 1600 852 ' +
   'L1600 900 Z'
 

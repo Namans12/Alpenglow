@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>WebGL Sky + Water Prototype</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #05070d;
+    color: #e8e8e8;
+    font-family: -apple-system, Segoe UI, Arial, sans-serif;
+    overflow: hidden;
+    height: 100%;
+  }
+  #wrap {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #panel {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: rgba(10, 12, 20, 0.72);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 8px;
+    padding: 14px 16px;
+    font-size: 13px;
+    line-height: 1.5;
+    backdrop-filter: blur(4px);
+    min-width: 260px;
+  }
+  #panel h1 {
+    font-size: 14px;
+    margin: 0 0 8px 0;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  #panel label {
+    display: block;
+    margin-top: 10px;
+  }
+  #panel .row {
+    display: flex;
+    justify-content: space-between;
+    font-variant-numeric: tabular-nums;
+  }
+  #panel input[type=range] {
+    width: 100%;
+  }
+  #panel .hint {
+    margin-top: 10px;
+    opacity: 0.6;
+    font-size: 11px;
+  }
+  #panel .toggle {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #err {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    background: rgba(120, 10, 10, 0.85);
+    color: #fff;
+    font-family: monospace;
+    font-size: 12px;
+    padding: 10px;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    display: none;
+    max-height: 40vh;
+    overflow: auto;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="glcanvas"></canvas>
+  <div id="panel">
+    <h1>Sky + Water — WebGL2 prototype</h1>
+
+    <label>Sun elevation
+      <div class="row"><span></span><span id="elevVal"></span></div>
+      <input id="elev" type="range" min="-90" max="90" step="0.1" value="20">
+    </label>
+
+    <label>Wind / roughness
+      <div class="row"><span></span><span id="windVal"></span></div>
+      <input id="wind" type="range" min="0" max="1" step="0.01" value="0.25">
+    </label>
+
+    <label>Cloud / haze amount
+      <div class="row"><span></span><span id="hazeVal"></span></div>
+      <input id="haze" type="range" min="0" max="1" step="0.01" value="0.1">
+    </label>
+
+    <div class="toggle">
+      <input id="autoplay" type="checkbox" checked>
+      <label for="autoplay" style="display:inline;margin:0;">Auto-animate (idle sun drift + waves)</label>
+    </div>
+
+    <div class="hint">Sliders always win over auto-animation the moment you touch them. Reload to reset.</div>
+  </div>
+  <div id="err"></div>
+</div>
+
+<script>
+  window.addEventListener('error', function (e) {
+    const box = document.getElementById('err');
+    box.style.display = 'block';
+    box.textContent += '\nWINDOW ERROR: ' + e.message + ' @ ' + e.filename + ':' + e.lineno + ':' + e.colno;
+  });
+</script>
+<script src="shaders.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
