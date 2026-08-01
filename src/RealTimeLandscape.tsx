@@ -6,6 +6,7 @@ import type { WeatherState } from './core/weather'
 import { Birds, Fireflies } from './layers/Ambient'
 import { CloudSystem } from './layers/Clouds'
 import { Forest } from './layers/Forest'
+import { GodRays } from './layers/GodRays'
 import { Cabin } from './layers/House'
 import { Fog, Lake } from './layers/Lake'
 import { Meadow } from './layers/Meadow'
@@ -104,7 +105,14 @@ export function RealTimeLandscape({
         role="img"
         aria-label="Mountain lake landscape reflecting the current time of day"
       >
-        <Sky palette={scene.sky} bloomX={scene.sun.x} glare={scene.glare} />
+        <Sky
+          palette={scene.sky}
+          bloomX={scene.sun.x}
+          glare={scene.glare}
+          optics={scene.optics}
+          sunElevationDeg={scene.sun.elevationDeg}
+          haze={scene.weather.hazeAmount ?? 0.15}
+        />
         <Stars opacity={scene.starOpacity} />
         <ShootingStar active={scene.flags.isNight} />
         <Moon
@@ -112,21 +120,41 @@ export function RealTimeLandscape({
           daylight={scene.sky.lightIntensity}
           dim={1 - scene.weather.cloudDensity * 0.75}
         />
-        <Sun sun={scene.sun} glare={scene.glare} dim={1 - scene.weather.cloudDensity * 0.8} />
+        <Sun
+          sun={scene.sun}
+          glare={scene.glare}
+          optics={scene.optics}
+          dim={1 - scene.weather.cloudDensity * 0.8}
+          cloudDensity={scene.weather.cloudDensity}
+        />
+        <GodRays
+          optics={scene.optics}
+          palette={scene.sky}
+          sunX={scene.sun.x * 1600}
+          sunY={scene.sun.y * 900}
+        />
         <CloudSystem
           clouds={scene.clouds}
           wind={scene.wind}
           palette={scene.sky}
           glare={scene.glare}
           lighting={scene.lighting}
+          sunElevationDeg={scene.sun.elevationDeg}
+          windDirX={scene.weather.windDirX ?? 1}
         />
         <Mountains palette={scene.sky} lighting={scene.lighting} />
-        <Forest palette={scene.sky} lighting={scene.lighting} />
+        <Forest
+          palette={scene.sky}
+          lighting={scene.lighting}
+          snowCover={scene.weather.snowCover ?? 0}
+        />
         <Lake
           palette={scene.sky}
           glitter={scene.glitter}
           wind={scene.wind}
           lighting={scene.lighting}
+          weather={scene.weather}
+          windowsLit={scene.flags.windowsLit}
         />
         <Fog amount={scene.clouds.fog} palette={scene.sky} />
         <Meadow palette={scene.sky} wind={scene.wind} />

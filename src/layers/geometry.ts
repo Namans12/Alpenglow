@@ -1,3 +1,5 @@
+import { mulberry32 } from '../core/prng'
+
 // Shared scene geometry (1600×900 canvas). The lake surface sits at y=700;
 // Lake.tsx mirrors the mountain paths about it for the reflection.
 //
@@ -47,35 +49,80 @@ export const SNOW_SHADOW_FACETS = [
 ]
 
 /**
- * Mid range — moderate contrast, the plane that carries directional
- * facets. Five peaks, again unevenly spaced and unevenly pitched.
+ * Mid range — moderate contrast, the plane that carries directional facets.
+ * Five peaks of genuinely unequal height: the previous profile varied only
+ * 24px across the whole frame, which read as a row of matched tents.
  */
 export const MID_RANGE_PATH =
-  'M0 700 L0 560 L130 510 L210 478 L286 520 L360 496 L450 460 L524 492 ' +
-  'L600 540 L690 506 L790 468 L864 496 L940 542 L1030 506 L1110 472 ' +
-  'L1186 500 L1260 548 L1340 512 L1430 484 L1504 506 L1600 560 L1600 700 Z'
+  'M0 700 L0 566 L130 516 L210 478 L286 528 L360 500 L450 432 L524 476 ' +
+  'L600 548 L690 512 L790 470 L864 500 L940 552 L1030 514 L1110 505 ' +
+  'L1186 528 L1260 556 L1340 520 L1430 455 L1504 498 L1600 566 L1600 700 Z'
 
-/** Mid-range peak summits, used to build left/right directional facets. */
-export const MID_PEAKS: Array<[number, number]> = [
-  [210, 478],
-  [450, 460],
-  [790, 468],
-  [1110, 472],
-  [1430, 484],
+/** Mid-range peak summits, with the saddle on each side of every peak. */
+const MID_RIDGE: Array<{
+  peak: [number, number]
+  left: [number, number]
+  right: [number, number]
+}> = [
+  { peak: [210, 478], left: [130, 516], right: [286, 528] },
+  { peak: [450, 432], left: [360, 500], right: [524, 476] },
+  { peak: [790, 470], left: [690, 512], right: [864, 500] },
+  { peak: [1110, 505], left: [1030, 514], right: [1186, 528] },
+  { peak: [1430, 455], left: [1340, 520], right: [1504, 498] },
 ]
 
 /**
- * Left-facing slope facets (lit when the key light comes from the left,
- * i.e. morning). Each is a right triangle hugging the peak's left shoulder.
+ * A slope facet that follows the ACTUAL ridgeline down from the summit to the
+ * adjacent saddle, then returns via a spur running toward the viewer with a
+ * seeded gully notch.
+ *
+ * Deriving the shape from the real silhouette is what gives each peak its own
+ * facet: a matched pair of right triangles per summit is what made this range
+ * read as five identical pyramids with a hard crease down the middle.
  */
-export const MID_LEFT_FACETS = MID_PEAKS.map(([px, py]) =>
-  `${px},${py} ${px - 82},${py + 74} ${px},${py + 74}`,
+function slopeFacet(
+  peak: [number, number],
+  saddle: [number, number],
+  seed: number,
+): string {
+  const r = mulberry32(seed)
+  const [px, py] = peak
+  const [sx, sy] = saddle
+  const dir = Math.sign(sx - px) || 1
+  const run = Math.abs(sx - px)
+
+  // The spur descends past the saddle and swings back toward the summit line.
+  const drop = (sy - py) * (1.25 + r() * 0.5)
+  const spurX = px + dir * run * (0.42 + r() * 0.3)
+  const spurY = py + drop
+  // A gully notch partway down breaks the facet's straight lower edge.
+  const gullyX = px + dir * run * (0.72 + r() * 0.2)
+  const gullyY = py + drop * (0.55 + r() * 0.25)
+
+  return [
+    `${px},${py}`,
+    `${sx.toFixed(0)},${sy.toFixed(0)}`,
+    `${gullyX.toFixed(0)},${gullyY.toFixed(0)}`,
+    `${spurX.toFixed(0)},${spurY.toFixed(0)}`,
+    `${(px + dir * run * 0.12).toFixed(0)},${(py + drop * 0.86).toFixed(0)}`,
+  ].join(' ')
+}
+
+/**
+ * Left-facing slope facets (lit when the key light comes from the left,
+ * i.e. morning).
+ */
+export const MID_LEFT_FACETS = MID_RIDGE.map((m, i) =>
+  slopeFacet(m.peak, m.left, 8100 + i * 37),
 )
 
 /** Right-facing slope facets (lit in the afternoon / sunset). */
-export const MID_RIGHT_FACETS = MID_PEAKS.map(([px, py]) =>
-  `${px},${py} ${px + 82},${py + 74} ${px},${py + 74}`,
+export const MID_RIGHT_FACETS = MID_RIDGE.map((m, i) =>
+  slopeFacet(m.peak, m.right, 4400 + i * 53),
 )
+
+/** Kept for consumers that only need the summits. */
+export const MID_PEAKS: Array<[number, number]> = MID_RIDGE.map((m) => m.peak)
 
 /**
  * Foothills — a soft, low third depth plane wedged between the mid range

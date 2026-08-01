@@ -1,63 +1,59 @@
-import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { clamp, lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
 import type { CloudMix, LightingState } from '../core/scene'
+import { buildCloudField, cirrusPath } from './cloudShapes'
 
-const rng = mulberry32(77)
+// Three real decks, driven by the measured cloud_cover_low / _mid / _high
+// fields rather than synthesised from one density. They are lit differently
+// because they are made of different things at different altitudes:
+//
+//   HIGH  (cirrus, ice)      thin, translucent, GLOWS — light passes through.
+//                            Still gold well after the low cloud has gone grey.
+//   MID   (altocumulus)      rounded masses that genuinely shade themselves.
+//   LOW   (stratus/Sc)       big, close, high contrast, occludes the ridge.
+//
+// The single most beautiful effect here, and the one that was missing, is the
+// UNDERLIT BASE: when the sun is below the cloud base, it lights the bellies
+// from beneath and they go orange, pink and magenta while the tops stay dull.
 
-/**
- * Cloud lanes drift at different heights and travel extents so the sky
- * breathes instead of marching in lockstep. Shapes are drawn as smooth
- * bezier masses (no exposed overlapping ellipses) with a lit top and a
- * softer, golden-hour-warmed underside.
- */
+const CANVAS_W = 1600
 
-const CIRRUS = Array.from({ length: 4 }, (_, i) => ({
-  y: 70 + rng() * 170,
-  w: 360 + rng() * 280,
-  duration: 180 + rng() * 70 + i * 20,
-  delay: -rng() * 220,
-  drift: 0.7 + rng() * 0.5,
-}))
+// Built once at module load — deterministic, and free at render time.
+const MID_FIELD = buildCloudField(4211, 10, {
+  baseY: 210,
+  baseSpread: 34,
+  minR: 38,
+  maxR: 76,
+  minLobes: 3,
+  maxLobes: 7,
+})
 
-const CUMULUS = Array.from({ length: 6 }, (_, i) => ({
-  y: 130 + rng() * 210,
-  scale: 0.75 + rng() * 0.9,
-  duration: 110 + rng() * 70 + i * 14,
-  delay: -rng() * 170,
-  // separate lanes: each cloud travels its own slice of sky
-  lane: i,
-}))
+const LOW_FIELD = buildCloudField(881, 8, {
+  baseY: 300,
+  baseSpread: 26,
+  minR: 58,
+  maxR: 120,
+  minLobes: 4,
+  maxLobes: 8,
+})
 
-const STRATUS = Array.from({ length: 3 }, () => ({
-  y: 30 + rng() * 170,
-  w: 950 + rng() * 400,
-  h: 75 + rng() * 45,
-  duration: 240 + rng() * 80,
-  delay: -rng() * 280,
-}))
-
-// A smooth, varied cumulus mass drawn as one bezier silhouette with a broad
-// soft underside and an uneven top — fewer lobes, more variation.
-function CumulusShape({ variant }: { variant: number }) {
-  const paths = [
-    'M-96 18 Q-128 22 -120 -2 Q-124 -28 -86 -22 Q-70 -44 -40 -30 Q-18 -52 6 -36 ' +
-      'Q34 -50 52 -28 Q82 -34 80 -8 Q104 -4 92 20 Q40 30 0 26 Q-50 30 -96 18 Z',
-    'M-90 20 Q-116 16 -104 -6 Q-110 -30 -76 -24 Q-56 -46 -30 -34 Q-6 -50 16 -34 ' +
-      'Q44 -44 60 -20 Q86 -22 84 4 Q96 18 78 22 Q24 28 -8 26 Q-50 28 -90 20 Z',
-    'M-100 14 Q-132 18 -118 -8 Q-120 -32 -82 -26 Q-66 -48 -36 -34 Q-12 -52 14 -38 ' +
-      'Q40 -46 58 -24 Q88 -26 80 0 Q100 14 84 22 Q30 28 -4 26 Q-56 28 -100 14 Z',
-  ]
-  return <path d={paths[variant % paths.length]} />
-}
-
-// A tapered, feathery cirrus streak rather than a rounded bar.
-function CirrusShape({ w }: { w: number }) {
-  return (
-    <path
-      d={`M0 0 Q${w * 0.3} -4 ${w * 0.55} 0 Q${w * 0.8} 5 ${w} 0 Q${w * 0.82} 6 ${w * 0.5} 3 Q${w * 0.2} 6 0 0 Z`}
-    />
-  )
-}
+const CIRRUS = (() => {
+  const r = mulberry32(1601)
+  return Array.from({ length: 7 }, (_, i) => {
+    const w = 240 + r() * 380
+    return {
+      d: cirrusPath(r, w),
+      w,
+      // High cloud crowds the top of the frame and thins toward the horizon.
+      y: 60 + r() * 200,
+      scale: 0.6 + r() * 0.75,
+      opacity: 0.4 + r() * 0.6,
+      // Upper winds are faster, but distance makes them look slower.
+      duration: 200 + r() * 120 + i * 18,
+      delay: -r() * 260,
+    }
+  })
+})()
 
 export function CloudSystem({
   clouds,
@@ -65,6 +61,8 @@ export function CloudSystem({
   palette,
   glare = 0,
   lighting,
+  sunElevationDeg = 20,
+  windDirX = 1,
 }: {
   clouds: CloudMix
   wind: number
@@ -72,32 +70,109 @@ export function CloudSystem({
   /** Sun-near-horizon glare: lights cloud undersides gold at dawn/dusk. */
   glare?: number
   lighting: LightingState
+  sunElevationDeg?: number
+  /** -1..1 drift direction; +1 drifts toward screen-right. */
+  windDirX?: number
 }) {
   const { cirrus, cumulus, stratus } = clouds
   if (cirrus < 0.05 && cumulus < 0.05 && stratus < 0.05) return null
-  const speed = 0.45 + wind * 1.85
-  const cumulusCount = Math.round(cumulus * CUMULUS.length)
-  const stratusCount = Math.round(stratus * STRATUS.length)
 
+  const speed = 0.45 + wind * 1.85
+  const { warmth, night, keyX } = lighting
+  const dir = windDirX >= 0 ? 1 : -1
+
+  // Sunlit top. Thin cloud transmits light, thick cloud blocks it, so the top
+  // colour tracks overall scene light.
   const topLight = shadeHex(
-    lerpHex('#ffffff', palette.glow, 0.18),
+    lerpHex('#ffffff', palette.glowCore, 0.18),
     0.35 + 0.65 * palette.lightIntensity,
   )
-  // The low sun lights cloud bellies gold — the poster moment.
+
+  // Shadowed base: cool grey by day, and increasingly warm as the sun drops
+  // below the cloud base and starts lighting the bellies.
+  const underlit = clamp(1 - Math.abs(sunElevationDeg + 1) / 9, 0, 1)
   const baseShade = lerpHex(
     shadeHex(lerpHex(palette.haze, '#5a6478', 0.3), 0.3 + 0.7 * palette.lightIntensity),
-    palette.glow,
-    glare * 0.55,
+    palette.glowEdge,
+    clamp(glare * 0.5 + underlit * 0.75, 0, 0.9),
   )
-  const { warmth } = lighting
+  // The rim on the sun side of each mass.
+  const rimColor = lerpHex(topLight, palette.glowCore, 0.35 + warmth * 0.5)
+
+  const midCount = Math.round(cumulus * MID_FIELD.length)
+  const lowCount = Math.round(stratus * LOW_FIELD.length)
+  const cirrusCount = Math.round(cirrus * CIRRUS.length)
+
+  // Far clouds go the colour of the sky — aerial perspective, applied per cloud.
+  const hazeMix = (t: number) => 0.72 * Math.pow(1 - t, 1.15)
+
+  const renderField = (
+    field: typeof MID_FIELD,
+    count: number,
+    gradientId: string,
+    laneSpeed: number,
+    testId: string,
+  ) => (
+    <g data-testid={testId}>
+      {field.slice(0, count).map((c, i) => (
+        <g
+          key={i}
+          className="rtl-drift"
+          style={{
+            animationDuration: `${(c.duration / (speed * laneSpeed)).toFixed(0)}s`,
+            animationDelay: `${c.delay.toFixed(0)}s`,
+            animationDirection: dir > 0 ? 'normal' : 'reverse',
+          }}
+        >
+          <g
+            transform={
+              `translate(${c.x.toFixed(0)} ${c.y.toFixed(0)}) ` +
+              `scale(${(c.scale * c.flip).toFixed(3)} ${(c.scale * c.squashY).toFixed(3)}) ` +
+              `skewX(${c.shearDeg.toFixed(1)})`
+            }
+            opacity={0.35 + 0.65 * c.t}
+          >
+            <path
+              d={c.d}
+              fill={`url(#${gradientId})`}
+              // Far clouds dissolve toward the sky colour.
+              opacity={1 - hazeMix(c.t) * 0.55}
+            />
+            {/* Rim light on the sun side — skipped for distant silhouettes. */}
+            {c.t > 0.35 && (
+              <path
+                d={c.d}
+                fill="none"
+                stroke={rimColor}
+                strokeWidth={1.6}
+                opacity={0.28 + warmth * 0.5}
+                transform={`translate(${(keyX * -4).toFixed(1)} -2)`}
+              />
+            )}
+          </g>
+        </g>
+      ))}
+    </g>
+  )
+
   return (
     <g data-testid="clouds">
       <defs>
+        {/* Mid deck: lit top, shadowed base, underlit belly at low sun. */}
         <linearGradient id="rtl-cumulus-grad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={lerpHex(topLight, palette.glow, warmth * 0.25)} />
-          <stop offset="62%" stopColor={topLight} />
+          <stop offset="0%" stopColor={lerpHex(topLight, palette.glowCore, warmth * 0.3)} />
+          <stop offset="55%" stopColor={topLight} />
+          <stop offset="82%" stopColor={lerpHex(topLight, baseShade, 0.75)} />
           <stop offset="100%" stopColor={baseShade} />
         </linearGradient>
+
+        {/* Low deck is closer, so darker and higher contrast. */}
+        <linearGradient id="rtl-low-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={shadeHex(topLight, 0.82)} />
+          <stop offset="48%" stopColor={shadeHex(topLight, 0.68)} />
+          <stop offset="100%" stopColor={shadeHex(baseShade, 0.78)} />
+        </linearGradient>
+
         <linearGradient id="rtl-stratus-grad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={shadeHex(baseShade, 0.6)} stopOpacity="0.98" />
           <stop offset="65%" stopColor={shadeHex(baseShade, 0.7)} stopOpacity="0.75" />
@@ -105,77 +180,52 @@ export function CloudSystem({
         </linearGradient>
       </defs>
 
-      {cirrus >= 0.05 && (
-        <g fill={topLight} opacity={cirrus * 0.24}>
-          {CIRRUS.map((c, i) => (
+      {/* HIGH — ice cloud transmits light, so it glows rather than shading. */}
+      {cirrusCount > 0 && (
+        <g
+          data-testid="cirrus"
+          fill={lerpHex(topLight, palette.glowCore, warmth * 0.65)}
+          opacity={cirrus * 0.3 * (1 - night * 0.5)}
+        >
+          {CIRRUS.slice(0, cirrusCount).map((c, i) => (
             <g
               key={i}
               className="rtl-drift"
               style={{
-                animationDuration: `${c.duration / speed}s`,
-                animationDelay: `${c.delay}s`,
+                animationDuration: `${(c.duration / speed).toFixed(0)}s`,
+                animationDelay: `${c.delay.toFixed(0)}s`,
+                animationDirection: dir > 0 ? 'normal' : 'reverse',
               }}
             >
-              <g transform={`translate(0 ${c.y})`}>
-                <CirrusShape w={c.w} />
-                <g transform={`translate(${c.w * 0.28} 10)`}>
-                  <CirrusShape w={c.w * 0.6} />
-                </g>
-              </g>
-            </g>
-          ))}
-        </g>
-      )}
-
-      {cumulusCount > 0 && (
-        <g fill="url(#rtl-cumulus-grad)" opacity={0.55 + cumulus * 0.35}>
-          {CUMULUS.slice(0, cumulusCount).map((c, i) => (
-            <g
-              key={i}
-              className="rtl-drift"
-              style={{
-                animationDuration: `${c.duration / speed}s`,
-                animationDelay: `${c.delay}s`,
-              }}
-            >
-              <g transform={`translate(0 ${c.y}) scale(${c.scale})`}>
-                <CumulusShape variant={c.lane} />
-              </g>
-            </g>
-          ))}
-        </g>
-      )}
-
-      {stratus >= 0.05 && (
-        <g data-testid="stratus">
-          {/* full-width deck pressing down on the scene */}
-          <rect
-            x="0"
-            y="0"
-            width="1600"
-            height={140 + stratus * 130}
-            fill="url(#rtl-stratus-grad)"
-            opacity={stratus}
-          />
-          {/* ragged slabs drifting under the deck */}
-          <g fill={shadeHex(baseShade, 0.72)} opacity={stratus * 0.85}>
-            {STRATUS.slice(0, stratusCount).map((c, i) => (
               <g
-                key={i}
-                className="rtl-drift"
-                style={{
-                  animationDuration: `${c.duration / speed}s`,
-                  animationDelay: `${c.delay}s`,
-                }}
+                transform={`translate(0 ${c.y}) scale(${c.scale.toFixed(2)} 1)`}
+                opacity={c.opacity}
               >
-                <path
-                  d={`M0 ${c.y} Q${c.w * 0.25} ${c.y - 6} ${c.w * 0.5} ${c.y} Q${c.w * 0.75} ${c.y + 6} ${c.w} ${c.y} L${c.w} ${c.y + c.h} Q${c.w * 0.6} ${c.y + c.h + 8} ${c.w * 0.3} ${c.y + c.h} Z`}
-                />
+                <path d={c.d} />
               </g>
-            ))}
-          </g>
+            </g>
+          ))}
         </g>
       )}
+
+      {/* Overcast deck pressing down on the scene. */}
+      {stratus >= 0.45 && (
+        <rect
+          data-testid="stratus"
+          x="0"
+          y="0"
+          width={CANVAS_W}
+          height={140 + stratus * 130}
+          fill="url(#rtl-stratus-grad)"
+          opacity={stratus}
+        />
+      )}
+
+      {/* MID — the workhorse layer. Drifts slower than the low deck: parallax. */}
+      {midCount > 0 && renderField(MID_FIELD, midCount, 'rtl-cumulus-grad', 0.7, 'cumulus')}
+
+      {/* LOW — closest, largest, fastest across the frame. */}
+      {lowCount > 0 && renderField(LOW_FIELD, lowCount, 'rtl-low-grad', 1.35, 'lowcloud')}
     </g>
   )
 }

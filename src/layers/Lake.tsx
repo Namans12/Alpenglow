@@ -1,42 +1,84 @@
 import { clamp, lerpHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
 import type { Glitter, LightingState } from '../core/scene'
+import type { WeatherState } from '../core/weather'
 import { FAR_RANGE_PATH, LAKE_Y, MID_RANGE_PATH } from './geometry'
 
 const rng = mulberry32(2718)
+const CANVAS_W = 1600
+const WATER_H = 900 - LAKE_Y
+
+// Water reads as water because of four cues, in order of importance:
+//
+//  1. FRESNEL. At grazing angles — the far shore, near the horizon — the
+//     surface reflects ~88% and is essentially a mirror of the sky. Looking
+//     steeply down at the near shore it reflects ~8% and you see the dark body
+//     colour of the water instead. This vertical value ramp is what the
+//     previous version lacked, and it is why the lake read as a flat blue
+//     rectangle no matter what else was drawn on it.
+//  2. A reflection that is BROKEN and DISTORTED, never a clean mirror, with
+//     the distortion growing toward the viewer.
+//  3. The specular glitter column, whose WIDTH is set by surface roughness.
+//  4. Horizontal streak structure everywhere.
+
+/** Fresnel reflectance for water vs. screen depth (0 = far shore, 1 = near). */
+export function fresnelAt(depth: number): number {
+  // Schlick-ish curve fitted to ~88% at the far shore and ~8% at the near one.
+  return 0.08 + 0.8 * Math.pow(1 - depth, 2.4)
+}
 
 /**
- * Broken reflection: the mirrored ranges are clipped into horizontal bands
- * whose gaps widen toward the viewer, so the reflection fragments instead
- * of reading as one translucent polygon. Bands are rects (the mirrored
- * ranges themselves stay as two paths).
+ * Cox–Munk: mean-square wave-facet slope grows linearly with wind speed, and
+ * the glitter path widens with it. Glassy water gives a tight brilliant
+ * mirrored sun; a stiff breeze smears it into a long dim shimmering road.
  */
-const REFLECTION_BANDS = Array.from({ length: 14 }, (_, i) => {
+export function glitterWidth(windMs: number): number {
+  const sigma = Math.sqrt(0.003 + 0.00512 * windMs)
+  return 29 + 2628 * sigma
+}
+
+// Reflection slices: bands narrow and gaps widen toward the viewer, so the
+// reflection fragments instead of reading as one translucent polygon.
+const SLICES = Array.from({ length: 18 }, (_, i) => {
+  const t = i / 17
+  const h = 10 - t * 5.5
+  const gap = 2.5 + t * 7
+  return {
+    y: LAKE_Y + 3 + i * (h + gap),
+    h,
+    depth: t,
+    // Displacement grows toward the viewer: near waves subtend a bigger angle.
+    amplitude: 1.2 + t * 7,
+    duration: 5.5 + rng() * 5,
+    delay: -rng() * 10,
+  }
+}).filter((s) => s.y < 900)
+
+const GLITTER_ROWS = Array.from({ length: 14 }, (_, i) => {
   const t = i / 13
-  // Bands narrow and gaps widen as we approach the near shore.
-  const h = 9 - t * 5
-  const gap = 3 + t * 6
-  return { y: LAKE_Y + 4 + i * (h + gap), h }
+  return {
+    t,
+    y: LAKE_Y + 8 + t * (WATER_H - 30),
+    xJitter: (rng() - 0.5) * 0.9,
+    widthScale: 0.35 + t * 0.9,
+    opacity: 1 - t * 0.5,
+    delay: -rng() * 6,
+    duration: 2.2 + rng() * 2.6,
+  }
 })
 
-// Drifting surface ripples — kept as low-contrast ellipses.
-const RIPPLES = Array.from({ length: 6 }, () => ({
-  x: 120 + rng() * 1300,
-  y: 728 + rng() * 150,
-  rx: 110 + rng() * 180,
-  delay: -rng() * 20,
-}))
-
-// Glitter dashes: irregular seeded widths and a perspective spread that
-// widens toward the viewer. Ten shimmer elements (kept stable for tests).
-const GLITTER_ROWS = Array.from({ length: 10 }, (_, i) => {
-  const t = i / 9
+// Long-period surface streaks — the low-contrast horizontal structure that
+// makes a surface read as liquid even with reflection and glitter removed.
+const STREAKS = Array.from({ length: 16 }, () => {
+  const t = rng()
   return {
-    y: 712 + i * 17,
-    halfWidth: 13 + i * 4.2 + rng() * 4,
-    xJitter: (rng() - 0.5) * (6 + t * 18),
-    opacity: 1 - i * 0.07,
-    delay: (i % 5) * 0.45,
+    y: LAKE_Y + 10 + t * (WATER_H - 20),
+    x: rng() * CANVAS_W,
+    w: 90 + rng() * 320,
+    depth: t,
+    opacity: 0.03 + rng() * 0.05,
+    duration: 18 + rng() * 22,
+    delay: -rng() * 30,
   }
 })
 
@@ -45,140 +87,258 @@ export function Lake({
   glitter,
   wind,
   lighting,
+  weather,
+  windowsLit = false,
 }: {
   palette: ScenePalette
   glitter: Glitter | null
   wind: number
   lighting: LightingState
+  weather: WeatherState
+  /** Cabin windows lay long vertical smears across still water at night. */
+  windowsLit?: boolean
 }) {
-  const glitterX = glitter ? clamp(glitter.x, 0.12, 0.88) * 1600 : 0
-  const glitterColor = glitter ? (glitter.warm ? palette.glow : '#dfe7f7') : '#ffffff'
-  const rippleDuration = 26 - wind * 14
   const { warmth, night } = lighting
+  const rain = weather.rainIntensity
+  const fog = weather.fogDensity ?? 0
 
-  // Sky-color horizontal bands sampled from the gradient, giving the surface
-  // tonal variation independent of the reflection.
-  const skyBand = (stop: string, y: number, h: number, o: number) => (
-    <rect x="0" y={y} width="1600" height={h} fill={stop} opacity={o} />
-  )
+  // The wind channel is normalised sqrt(kmh/70); recover m/s for Cox–Munk.
+  const windMs = (70 * wind * wind) / 3.6
+  const choppy = clamp(windMs / 8, 0, 1)
+
+  // The reflected sky is the LOW sky behind the viewer, not the zenith.
+  // Sampling the zenith stop here is the classic error that makes lakes come
+  // out too dark at midday and too bright at sunset.
+  const reflectedSky = palette.sky[4]
+  const bodyColor = palette.ramp[5]
+
+  // Rain turns the surface matte: the reflection collapses toward body colour.
+  const reflectionStrength = clamp((1 - rain * 0.85) * (1 - fog * 0.6), 0, 1)
+
+  const glitterX = glitter ? clamp(glitter.x, 0.1, 0.9) * CANVAS_W : 0
+  const glitterColor = glitter ? (glitter.warm ? palette.glowCore : '#dfe7f7') : '#ffffff'
+  const baseWidth = glitterWidth(windMs)
+  // Energy is conserved: a broader path is a dimmer one.
+  const glitterBrightness = glitter
+    ? clamp(glitter.strength * (180 / baseWidth), 0, 1) * reflectionStrength
+    : 0
+
+  const whitecaps = windMs > 3.4 && rain < 0.5
 
   return (
     <g data-testid="lake">
       <defs>
+        {/* Fresnel ramp: mirror at the far shore, dark body colour near. */}
         <linearGradient id="rtl-lake-grad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={lerpHex(palette.sky[3], palette.ramp[5], 0.3)} />
-          <stop offset="45%" stopColor={lerpHex(palette.sky[1], palette.ramp[5], 0.55)} />
-          <stop offset="100%" stopColor={palette.ramp[5]} />
-        </linearGradient>
-        <clipPath id="rtl-lake-clip">
-          <rect x="0" y={LAKE_Y} width="1600" height={900 - LAKE_Y} />
-        </clipPath>
-        <clipPath id="rtl-reflection-bands">
-          {REFLECTION_BANDS.map((b, i) => (
-            <rect key={i} x="0" y={b.y} width="1600" height={b.h} />
+          {[0, 0.18, 0.4, 0.65, 1].map((d) => (
+            <stop
+              key={d}
+              offset={`${d * 100}%`}
+              stopColor={lerpHex(bodyColor, reflectedSky, fresnelAt(d))}
+            />
           ))}
-        </clipPath>
-        <filter id="rtl-reflection-blur" x="-5%" y="-5%" width="110%" height="110%">
-          <feGaussianBlur stdDeviation="2.2" />
-        </filter>
-        <linearGradient id="rtl-shore-shade" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={palette.ramp[5]} stopOpacity="0.55" />
-          <stop offset="100%" stopColor={palette.ramp[5]} stopOpacity="0" />
         </linearGradient>
+
+        <clipPath id="rtl-lake-clip">
+          <rect x="0" y={LAKE_Y} width={CANVAS_W} height={WATER_H} />
+        </clipPath>
+
+        {SLICES.map((s, i) => (
+          <clipPath key={i} id={`rtl-slice-${i}`}>
+            <rect x="-200" y={s.y} width={CANVAS_W + 400} height={s.h} />
+          </clipPath>
+        ))}
+
+        <linearGradient id="rtl-shore-shade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={bodyColor} stopOpacity="0.55" />
+          <stop offset="100%" stopColor={bodyColor} stopOpacity="0" />
+        </linearGradient>
+
+        {glitter && (
+          <linearGradient id="rtl-glitter-fade" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={glitterColor} stopOpacity="0" />
+            <stop offset="50%" stopColor={glitterColor} stopOpacity="1" />
+            <stop offset="100%" stopColor={glitterColor} stopOpacity="0" />
+          </linearGradient>
+        )}
       </defs>
 
       {/* base water */}
-      <rect x="0" y={LAKE_Y} width="1600" height={900 - LAKE_Y} fill="url(#rtl-lake-grad)" />
+      <rect x="0" y={LAKE_Y} width={CANVAS_W} height={WATER_H} fill="url(#rtl-lake-grad)" />
 
-      {/* mirrored, fragmented mountain reflection */}
-      <g clipPath="url(#rtl-lake-clip)">
-        <g clipPath="url(#rtl-reflection-bands)">
-          <g
-            transform={`translate(0 ${LAKE_Y * 1.6}) scale(1 -0.6)`}
-            filter="url(#rtl-reflection-blur)"
-            opacity="0.32"
-          >
-            <path d={FAR_RANGE_PATH} fill={palette.ramp[0]} />
-            <path d={MID_RANGE_PATH} fill={palette.ramp[2]} />
-          </g>
-        </g>
-
-        {/* sky-color surface bands layered over the reflection */}
-        {skyBand(lerpHex(palette.sky[2], palette.ramp[5], 0.4), LAKE_Y + 6, 14, 0.18)}
-        {skyBand(lerpHex(palette.sky[3], palette.ramp[5], 0.3), LAKE_Y + 40, 18, 0.12)}
-        {skyBand(palette.ramp[5], LAKE_Y + 96, 26, 0.22)}
-      </g>
-
-      {/* dark near-shore reflection beneath the treeline */}
-      <rect
-        x="0"
-        y={LAKE_Y - 6}
-        width="1600"
-        height="34"
-        fill="url(#rtl-shore-shade)"
-        opacity={0.7 + night * 0.3}
-      />
-
-      {/* light column from the sun/moon */}
-      {glitter && (
-        <g data-testid="glitter" opacity={glitter.strength}>
-          {GLITTER_ROWS.map((g, i) => (
-            <rect
-              key={i}
-              x={glitterX - g.halfWidth + g.xJitter}
-              y={g.y}
-              width={g.halfWidth * 2}
-              height="3"
-              rx="1.5"
-              fill={glitterColor}
-              className="rtl-shimmer"
-              style={{ animationDelay: `${g.delay}s` }}
-              opacity={g.opacity}
-            />
+      {/* Broken, wobbling terrain reflection. Each slice drifts horizontally on
+          its own phase — that independent motion kills the "mirrored polygon"
+          look far more effectively than any amount of blur. */}
+      {reflectionStrength > 0.05 && (
+        <g data-testid="reflection" opacity={0.42 * reflectionStrength}>
+          {SLICES.map((s, i) => (
+            <g key={i} clipPath={`url(#rtl-slice-${i})`}>
+              <g
+                className="rtl-wobble"
+                style={{
+                  ['--rtl-amp' as string]: `${(s.amplitude * (0.35 + choppy)).toFixed(1)}px`,
+                  animationDuration: `${s.duration.toFixed(1)}s`,
+                  animationDelay: `${s.delay.toFixed(1)}s`,
+                }}
+              >
+                {/* Mirror about the waterline, compressed vertically. */}
+                <g transform={`translate(0 ${LAKE_Y * 1.62}) scale(1 -0.62)`}>
+                  <path
+                    d={FAR_RANGE_PATH}
+                    fill={lerpHex(palette.ramp[0], bodyColor, 0.45 + s.depth * 0.3)}
+                  />
+                  <path
+                    d={MID_RANGE_PATH}
+                    fill={lerpHex(palette.ramp[2], bodyColor, 0.4 + s.depth * 0.3)}
+                  />
+                </g>
+              </g>
+            </g>
           ))}
         </g>
       )}
 
-      {/* dock reflection — faint posts echoing the dock above */}
-      <g opacity="0.28" clipPath="url(#rtl-lake-clip)">
-        {[648, 726, 804].map((px, i) => (
+      {/* long-period surface streaks */}
+      <g clipPath="url(#rtl-lake-clip)">
+        {STREAKS.map((s, i) => (
           <rect
             key={i}
-            x={px}
-            y={LAKE_Y + 2}
-            width={4}
-            height={26 + i * 4}
-            fill={lerpHex(palette.ramp[5], '#000000', 0.4)}
-          />
-        ))}
-      </g>
-
-      {/* drifting ripples */}
-      <g fill="#ffffff">
-        {RIPPLES.map((r, i) => (
-          <ellipse
-            key={i}
-            cx={r.x}
-            cy={r.y}
-            rx={r.rx}
-            ry="2"
-            opacity={0.05 + (i % 3) * 0.02}
-            className="rtl-ripple"
+            x={s.x}
+            y={s.y}
+            width={s.w}
+            height={1.5 + s.depth * 2}
+            rx={1}
+            fill={lerpHex(reflectedSky, '#ffffff', 0.3)}
+            opacity={s.opacity * (0.4 + choppy * 0.8)}
+            className="rtl-streak"
             style={{
-              animationDuration: `${rippleDuration + (i % 3) * 4}s`,
-              animationDelay: `${r.delay}s`,
+              animationDuration: `${s.duration.toFixed(0)}s`,
+              animationDelay: `${s.delay.toFixed(0)}s`,
             }}
           />
         ))}
       </g>
 
+      {/* Whitecaps have a sharp real-world onset at Beaufort 3 (~3.4 m/s). */}
+      {whitecaps && (
+        <g data-testid="whitecaps" clipPath="url(#rtl-lake-clip)">
+          {STREAKS.slice(0, 9).map((s, i) => (
+            <rect
+              key={i}
+              x={(s.x + 240) % CANVAS_W}
+              y={s.y + 6}
+              width={10 + s.depth * 26}
+              height={2 + s.depth * 2}
+              rx={1.5}
+              fill="#ffffff"
+              opacity={clamp((windMs - 3.4) / 6, 0, 1) * 0.5 * (0.4 + s.depth)}
+              className="rtl-shimmer"
+              style={{ animationDelay: `${s.delay.toFixed(0)}s` }}
+            />
+          ))}
+        </g>
+      )}
+
+      {/* The glitter column. Width comes from surface roughness, so it is a
+          tight brilliant point on glassy water and a long dim road in a breeze
+          — not a fixed stack of dashes at every wind speed. */}
+      {glitter && glitterBrightness > 0.02 && (
+        <g data-testid="glitter" opacity={glitterBrightness} clipPath="url(#rtl-lake-clip)">
+          {GLITTER_ROWS.map((g, i) => {
+            const w = baseWidth * g.widthScale
+            return (
+              <rect
+                key={i}
+                x={glitterX - w / 2 + g.xJitter * w * 0.25}
+                y={g.y}
+                width={w}
+                height={2 + g.t * 4}
+                rx={1.5}
+                fill="url(#rtl-glitter-fade)"
+                opacity={g.opacity}
+                className="rtl-shimmer"
+                style={{
+                  animationDelay: `${g.delay.toFixed(1)}s`,
+                  animationDuration: `${g.duration.toFixed(1)}s`,
+                }}
+              />
+            )
+          })}
+        </g>
+      )}
+
+      {/* Point lights on water are long vertical smears, never dots. */}
+      {windowsLit && reflectionStrength > 0.3 && (
+        <g data-testid="light-smears" clipPath="url(#rtl-lake-clip)" opacity={0.55 * night}>
+          {[352, 404, 468].map((x, i) => (
+            <rect
+              key={x}
+              x={x - 3}
+              y={LAKE_Y + 2}
+              width={6}
+              height={60 + i * 26}
+              rx={3}
+              fill="#ffcf8a"
+              opacity={0.5 - i * 0.1}
+              className="rtl-wobble"
+              style={{
+                ['--rtl-amp' as string]: '2.5px',
+                animationDuration: `${4 + i}s`,
+                animationDelay: `${-i * 1.7}s`,
+              }}
+            />
+          ))}
+        </g>
+      )}
+
+      {/* Rain stipples the surface and kills the mirror. */}
+      {rain > 0.1 && (
+        <g data-testid="rain-dimples" clipPath="url(#rtl-lake-clip)" opacity={rain * 0.5}>
+          <rect
+            x="0"
+            y={LAKE_Y}
+            width={CANVAS_W}
+            height={WATER_H}
+            fill={lerpHex(bodyColor, '#9aa6b4', 0.45)}
+            opacity={0.4}
+          />
+          {STREAKS.slice(0, 12).map((s, i) => (
+            <ellipse
+              key={i}
+              cx={(s.x + 90 * i) % CANVAS_W}
+              cy={s.y}
+              rx={7 + s.depth * 18}
+              ry={1.5 + s.depth * 3}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="1"
+              opacity={0.25}
+            />
+          ))}
+        </g>
+      )}
+
+      {/* dark near-shore reflection beneath the treeline */}
+      <rect
+        x="0"
+        y={LAKE_Y - 6}
+        width={CANVAS_W}
+        height="34"
+        fill="url(#rtl-shore-shade)"
+        opacity={0.7 + night * 0.3}
+      />
+
+      {/* The dock and its own post reflections live in the Meadow layer, which
+          owns the near shore — drawing a second set up here at the waterline
+          put stray poles 118px adrift in open water. */}
+
       {/* shoreline glint catching the sky, warmed at golden hour */}
       <rect
         x="0"
         y={LAKE_Y - 2}
-        width="1600"
+        width={CANVAS_W}
         height="3"
-        fill={lerpHex(palette.sky[3], palette.glow, warmth * 0.5)}
+        fill={lerpHex(reflectedSky, palette.glowCore, warmth * 0.5)}
         opacity="0.32"
       />
     </g>

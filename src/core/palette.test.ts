@@ -12,6 +12,8 @@ const channels = (hex: string): number[] => [
 const allColors = (p: ReturnType<typeof scenePalette>): string[] => [
   ...p.sky,
   p.glow,
+  p.glowCore,
+  p.glowEdge,
   p.haze,
   ...p.ramp,
   p.ambient,
@@ -41,7 +43,7 @@ describe('scenePalette', () => {
     for (let e = -90; e <= 90; e += 5) {
       const p = scenePalette(e)
       for (const color of allColors(p)) expect(color).toMatch(HEX)
-      expect(p.sky).toHaveLength(4)
+      expect(p.sky).toHaveLength(6)
       expect(p.ramp).toHaveLength(6)
       expect(p.lightIntensity).toBeGreaterThanOrEqual(0)
       expect(p.lightIntensity).toBeLessThanOrEqual(1)
@@ -71,8 +73,28 @@ describe('scenePalette', () => {
   })
 
   it('golden hour horizon is warm (red > blue)', () => {
-    const [r, , b] = channels(scenePalette(1).sky[3])
+    const [r, , b] = channels(scenePalette(1).sky[5])
     expect(r).toBeGreaterThan(b)
+  })
+
+  it('sky darkens monotonically from horizon up to zenith at every elevation', () => {
+    const lum = (hex: string) => channels(hex).reduce((s, v) => s + v, 0)
+    for (let e = -90; e <= 90; e += 5) {
+      const { sky } = scenePalette(e)
+      for (let i = 0; i < sky.length - 1; i++) {
+        expect(lum(sky[i]), `stop ${i} vs ${i + 1} @ ${e}°`).toBeLessThanOrEqual(lum(sky[i + 1]))
+      }
+    }
+  })
+
+  it('splits the bloom: the core stays lighter than the outer edge', () => {
+    // At sunset the tight halo is still yellow-white while the dome has gone
+    // deep orange — one color cannot serve both.
+    const lum = (hex: string) => channels(hex).reduce((s, v) => s + v, 0)
+    for (const e of [-6, 0, 6, 15, 60]) {
+      const p = scenePalette(e)
+      expect(lum(p.glowCore), `${e}°`).toBeGreaterThan(lum(p.glowEdge))
+    }
   })
 
   it('silhouette ramp keeps snow lighter and forest darker than far peaks', () => {

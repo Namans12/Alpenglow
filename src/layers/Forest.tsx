@@ -1,113 +1,130 @@
-import { lerpHex, type ScenePalette } from '../core/palette'
-import { mulberry32 } from '../core/prng'
+import { clamp, lerpHex, type ScenePalette } from '../core/palette'
 import type { LightingState } from '../core/scene'
 import { keySideIsLeft } from './Mountains'
+import { buildTreeRow } from './treeShapes'
 
 /**
- * A treeline massed along the far shore. Pines are clustered into canopy
- * groups with deliberate gaps, plus a few hero pines that break the
- * silhouette. Each pine uses three asymmetric tier polygons so the
- * construction stays graphic without repeating one rigid symbol.
+ * A treeline massed along the far shore, in three depth planes.
+ *
+ * How much detail each plane gets is the whole trick of drawing a forest: at
+ * distance a wood is a textured EDGE with no individual trees readable, at mid
+ * distance you see clumps and value variation, and only in front do you see
+ * individual crowns. Drawing every plane at the same detail — as the previous
+ * version did, with one repeated symbol — flattens all three into a strip.
  */
 
-interface Pine {
-  x: number
-  y: number
-  s: number
-  lean: number
-}
+// Cluster centres, unevenly spaced so the stand has real groves and gaps.
+const BACK_CLUSTERS = [90, 300, 455, 620, 800, 1000, 1180, 1355, 1520]
+const MID_CLUSTERS = [150, 360, 520, 700, 880, 1080, 1250, 1430]
+const NEAR_CLUSTERS = [250, 740, 1180, 1420]
 
-const rng = mulberry32(313)
+const BACK_ROW = buildTreeRow(313, {
+  clusters: BACK_CLUSTERS,
+  perCluster: 3,
+  baseY: 660,
+  ySpread: 12,
+  height: 46,
+  heightVar: 0.9,
+  widthRatio: 0.3,
+  depth: 0.25,
+  snagChance: 0.02,
+})
 
-// Cluster centers across the far shore; pines gather densely around each
-// center with empty stretches between, breaking the even cadence.
-const CLUSTERS = [120, 330, 470, 640, 820, 1010, 1180, 1360, 1500]
-function clusteredRow(
-  baseY: number,
-  spread: number,
-  perCluster: number,
-  scaleMin: number,
-  scaleRange: number,
-): Pine[] {
-  const out: Pine[] = []
-  for (const cx of CLUSTERS) {
-    for (let k = 0; k < perCluster; k++) {
-      const x = cx + (rng() - 0.5) * 150
-      out.push({
-        x,
-        y: baseY + rng() * spread,
-        s: scaleMin + rng() * scaleRange,
-        lean: (rng() - 0.5) * 0.12,
-      })
-    }
-  }
-  return out.sort((a, b) => a.y - b.y)
-}
+const MID_ROW = buildTreeRow(977, {
+  clusters: MID_CLUSTERS,
+  perCluster: 3,
+  baseY: 678,
+  ySpread: 14,
+  height: 62,
+  heightVar: 1,
+  widthRatio: 0.32,
+  depth: 0.6,
+  snagChance: 0.06,
+})
 
-const BACK_ROW = clusteredRow(660, 12, 2, 0.7, 0.4)
-const MID_ROW = clusteredRow(678, 14, 2, 0.9, 0.5)
-// A handful of hero pines that punctuate the treeline.
-const HERO_ROW: Pine[] = [
-  { x: 250, y: 692, s: 1.5, lean: 0.04 },
-  { x: 740, y: 696, s: 1.7, lean: -0.03 },
-  { x: 1180, y: 694, s: 1.45, lean: 0.05 },
-  { x: 1420, y: 698, s: 1.35, lean: -0.04 },
-]
-
-function Pine({ x, y, s, lean }: Pine) {
-  return (
-    <g transform={`translate(${x} ${y}) scale(${s}) rotate(${lean * 60})`}>
-      {/* asymmetric tiers — slightly off-center so no two read identically */}
-      <polygon points="0,-68 9,-44 -11,-42" />
-      <polygon points="0,-52 14,-20 -16,-18" />
-      <polygon points="0,-30 19,6 -21,4" />
-      <rect x="-2" y="4" width="4" height="9" />
-    </g>
-  )
-}
+const NEAR_ROW = buildTreeRow(5501, {
+  clusters: NEAR_CLUSTERS,
+  perCluster: 2,
+  baseY: 694,
+  ySpread: 8,
+  height: 96,
+  heightVar: 0.7,
+  widthRatio: 0.34,
+  depth: 1,
+  snagChance: 0.1,
+  jitter: 90,
+})
 
 export function Forest({
   palette,
   lighting,
+  snowCover = 0,
 }: {
   palette: ScenePalette
   lighting: LightingState
+  /** 0..1 lying snow frosts the crowns. */
+  snowCover?: number
 }) {
   const { keyX, shadowStrength, night } = lighting
   const lit = keySideIsLeft(keyX)
-  // Three depth values: distant canopy (cooler, lifted toward haze), the
-  // main treeline, and the lit edge that catches the key light.
+
+  // Aerial perspective: each plane back is lighter, cooler and lower contrast.
   const back = lerpHex(palette.ramp[3], palette.haze, 0.5 + night * 0.1)
-  const main = lerpHex(palette.ramp[3], '#0a1208', 0.12 + night * 0.2)
-  const rim = lerpHex(palette.ramp[3], palette.glow, 0.12 + shadowStrength * 0.22)
-  return (
-    <g data-testid="forest">
-      <g fill={back}>
-        {BACK_ROW.map((t, i) => (
-          <Pine key={`b-${i}`} {...t} />
-        ))}
-      </g>
-      <g fill={main}>
-        {MID_ROW.map((t, i) => (
-          <Pine key={`m-${i}`} {...t} />
-        ))}
-      </g>
-      {/* hero pines with a key-light rim on their lit side */}
-      {HERO_ROW.map((t, i) => (
-        <g key={`h-${i}`}>
-          <g fill={main}>
-            <Pine {...t} />
-          </g>
-          <g
-            fill={rim}
-            opacity={0.35 + shadowStrength * 0.3}
-            transform={lit ? 'translate(-2 0)' : 'translate(2 0)'}
-            style={{ mixBlendMode: 'screen' as const }}
-          >
-            <Pine {...t} />
-          </g>
+  const mid = lerpHex(palette.ramp[3], palette.haze, 0.22)
+  const near = lerpHex(palette.ramp[3], '#0a1208', 0.12 + night * 0.2)
+  const rim = lerpHex(palette.ramp[3], palette.glowCore, 0.12 + shadowStrength * 0.22)
+  const snowTint = lerpHex('#ffffff', palette.haze, 0.25)
+
+  const row = (
+    trees: typeof BACK_ROW,
+    fill: string,
+    keyPrefix: string,
+    detail: boolean,
+  ) => (
+    <g fill={fill}>
+      {trees.map((t, i) => (
+        <g
+          key={`${keyPrefix}-${i}`}
+          transform={`translate(${t.x.toFixed(0)} ${t.y.toFixed(0)}) rotate(${t.lean.toFixed(1)})`}
+        >
+          <polygon points={t.d} />
+          {/* Snow settles on the crown, not the whole silhouette. */}
+          {detail && snowCover > 0.15 && !t.snag && (
+            <polygon
+              points={t.d}
+              fill={snowTint}
+              opacity={clamp(snowCover, 0, 1) * 0.55}
+              transform="translate(0 -3) scale(0.94)"
+            />
+          )}
         </g>
       ))}
+    </g>
+  )
+
+  return (
+    <g data-testid="forest">
+      {row(BACK_ROW, back, 'b', false)}
+      {row(MID_ROW, mid, 'm', false)}
+      {/* Near trees carry a key-light rim on their sunward side. */}
+      <g>
+        {row(NEAR_ROW, near, 'n', true)}
+        <g
+          fill={rim}
+          opacity={0.35 + shadowStrength * 0.3}
+          transform={lit ? 'translate(-2 0)' : 'translate(2 0)'}
+          style={{ mixBlendMode: 'screen' as const }}
+        >
+          {NEAR_ROW.map((t, i) => (
+            <g
+              key={`r-${i}`}
+              transform={`translate(${t.x.toFixed(0)} ${t.y.toFixed(0)}) rotate(${t.lean.toFixed(1)})`}
+            >
+              <polygon points={t.d} />
+            </g>
+          ))}
+        </g>
+      </g>
     </g>
   )
 }

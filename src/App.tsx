@@ -31,14 +31,23 @@ export default function App() {
   // Live conditions from Open-Meteo once the viewer grants location access;
   // until then (or on denial/offline) both props fall back to the built-in
   // seeded ambient weather and the default latitude.
-  const { weather, latitude } = useLiveWeather()
+  const { weather, latitude, place } = useLiveWeather({ resolvePlace: true })
   const devOverride = parseDevOverride()
   return (
-    <RealTimeLandscape
-      weather={weather}
-      latitude={latitude}
-      devOverride={devOverride ?? undefined}
-      style={{ position: 'fixed', inset: 0 }}
-    />
+    <>
+      <RealTimeLandscape
+        weather={weather}
+        latitude={latitude}
+        devOverride={devOverride ?? undefined}
+        style={{ position: 'fixed', inset: 0 }}
+      />
+      {!devOverride && weather?.label && (
+        <div className="rtl-conditions">
+          {place ? `${place} — ` : ''}
+          {weather.label}
+          {weather.temperatureC != null && ` · ${Math.round(weather.temperatureC)}°C`}
+        </div>
+      )}
+    </>
   )
 }

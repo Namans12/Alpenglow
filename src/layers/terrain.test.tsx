@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
 import { scenePalette } from '../core/palette'
 import type { LightingState } from '../core/scene'
+import type { WeatherState } from '../core/weather'
 import { CloudSystem } from './Clouds'
 import { Forest } from './Forest'
 import { Cabin } from './House'
@@ -59,32 +60,91 @@ describe('Forest', () => {
   })
 })
 
+const CALM: WeatherState = {
+  cloudDensity: 0.1,
+  rainIntensity: 0,
+  windSpeed: 0.2,
+  storm: false,
+}
+
+const lakeEl = (props: Partial<Parameters<typeof Lake>[0]> = {}) =>
+  byTestId(
+    inSvg(
+      <Lake
+        palette={day}
+        glitter={null}
+        wind={0.2}
+        lighting={dayLight}
+        weather={CALM}
+        {...props}
+      />,
+    ),
+    'lake',
+  ) as HTMLElement
+
 describe('Lake', () => {
   it('renders water, reflection and shoreline', () => {
-    const lake = byTestId(
-      inSvg(<Lake palette={day} glitter={null} wind={0.2} lighting={dayLight} />),
-      'lake',
-    )
+    const lake = lakeEl()
     expect(lake).toBeTruthy()
-    expect(lake!.querySelectorAll('path').length).toBe(2) // mirrored ranges
-    expect(byTestId(lake as HTMLElement, 'glitter')).toBeNull()
+    // The reflection is sliced so it fragments rather than reading as one
+    // mirrored polygon: two mirrored ranges per slice.
+    expect(lake.querySelectorAll('path').length).toBeGreaterThan(2)
+    expect(lake.querySelectorAll('path').length % 2).toBe(0)
+    expect(byTestId(lake, 'reflection')).toBeTruthy()
+    expect(byTestId(lake, 'glitter')).toBeNull()
+  })
+
+  it('ramps the surface from a sky mirror at the far shore to dark water near', () => {
+    // Fresnel: ~88% reflectance at grazing angles, ~8% looking steeply down.
+    const stops = [...lakeEl().querySelectorAll('#rtl-lake-grad stop')]
+    const lum = (hex: string) =>
+      parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16)
+    const first = lum(stops[0].getAttribute('stop-color')!)
+    const last = lum(stops[stops.length - 1].getAttribute('stop-color')!)
+    expect(first).toBeGreaterThan(last)
+  })
+
+  it('widens and dims the glitter path as the wind rises', () => {
+    const glit = { x: 0.5, strength: 0.8, warm: true as const }
+    const calm = byTestId(lakeEl({ glitter: glit, wind: 0.05 }), 'glitter')!
+    const windy = byTestId(lakeEl({ glitter: glit, wind: 0.8 }), 'glitter')!
+    const widthOf = (g: Element) => Number(g.querySelector('rect')!.getAttribute('width'))
+    expect(widthOf(windy)).toBeGreaterThan(widthOf(calm) * 2)
+    // Energy is conserved — a broader path must be a dimmer one.
+    expect(Number(windy.getAttribute('opacity'))).toBeLessThan(
+      Number(calm.getAttribute('opacity')),
+    )
+  })
+
+  it('raises whitecaps only above the Beaufort-3 threshold', () => {
+    expect(byTestId(lakeEl({ wind: 0.2 }), 'whitecaps')).toBeNull()
+    expect(byTestId(lakeEl({ wind: 0.9 }), 'whitecaps')).toBeTruthy()
+  })
+
+  it('goes matte in the rain: dimples appear and the reflection collapses', () => {
+    const wet: WeatherState = { ...CALM, rainIntensity: 0.8 }
+    const lake = lakeEl({ weather: wet })
+    expect(byTestId(lake, 'rain-dimples')).toBeTruthy()
+    const dry = Number(byTestId(lakeEl(), 'reflection')!.getAttribute('opacity'))
+    expect(Number(byTestId(lake, 'reflection')!.getAttribute('opacity'))).toBeLessThan(dry)
+  })
+
+  it('smears cabin light into vertical streaks at night, not dots', () => {
+    const night: LightingState = { ...dayLight, night: 0.9 }
+    const smears = byTestId(lakeEl({ windowsLit: true, lighting: night }), 'light-smears')
+    expect(smears).toBeTruthy()
+    for (const r of smears!.querySelectorAll('rect')) {
+      expect(Number(r.getAttribute('height'))).toBeGreaterThan(
+        Number(r.getAttribute('width')) * 4,
+      )
+    }
   })
 
   it('lays a glitter column when the sun is on the water', () => {
-    const lake = byTestId(
-      inSvg(
-        <Lake
-          palette={day}
-          glitter={{ x: 0.5, strength: 0.8, warm: true }}
-          wind={0.2}
-          lighting={dayLight}
-        />,
-      ),
-      'lake',
-    )
-    const glitter = byTestId(lake as HTMLElement, 'glitter')
+    const lake = lakeEl({ glitter: { x: 0.5, strength: 0.8, warm: true } })
+    const glitter = byTestId(lake, 'glitter')
     expect(glitter).toBeTruthy()
-    expect(glitter!.querySelectorAll('.rtl-shimmer').length).toBe(10)
+    expect(glitter!.querySelectorAll('.rtl-shimmer').length).toBe(14)
   })
 })
 

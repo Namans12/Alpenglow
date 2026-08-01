@@ -88,15 +88,87 @@
   transition: opacity 2s ease;
 }
 
-/* slow-turning sun rays (bbox is centered on the sun) */
+/* Slow-turning sun rays. The group is already translated to the sun, so the
+   rotation origin is the local 0,0 — not the fill-box centre, which would
+   swing the whole starburst around its own bounding box. */
 @keyframes rtl-rays-kf {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 .rtl-rays {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: rtl-rays-kf 160s linear infinite;
+  transform-origin: 0 0;
+  animation: rtl-rays-kf 300s linear infinite;
+}
+
+/* Per-spike opacity flicker at prime-ish durations, so the starburst never
+   pulses in unison. Rigid rotation alone is the tell that it is decoration. */
+@keyframes rtl-ray-pulse-kf {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+.rtl-ray-pulse {
+  animation: rtl-ray-pulse-kf 5s ease-in-out infinite alternate;
+}
+
+/* Crepuscular rays drift a couple of degrees as the clouds occluding them
+   move. Rotation only — the geometry itself never changes. */
+@keyframes rtl-godrays-kf {
+  from { transform: rotate(-2.5deg); }
+  to { transform: rotate(2.5deg); }
+}
+.rtl-godrays {
+  transform-origin: 0 0;
+  animation: rtl-godrays-kf 240s ease-in-out infinite alternate;
+}
+
+/* Reflection slices drifting horizontally, each on its own phase. Independent
+   per-slice motion is what breaks up a mirrored silhouette — far more
+   convincing than blurring it. Amplitude comes from --rtl-amp, set per slice
+   and scaled by wind. */
+@keyframes rtl-wobble-kf {
+  from { transform: translateX(calc(var(--rtl-amp, 3px) * -1)); }
+  to { transform: translateX(var(--rtl-amp, 3px)); }
+}
+.rtl-wobble {
+  animation: rtl-wobble-kf 7s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+/* Long-period surface streaks sliding across the water. */
+@keyframes rtl-streak-kf {
+  from { transform: translateX(-60px); }
+  to { transform: translateX(60px); }
+}
+.rtl-streak {
+  animation: rtl-streak-kf 26s ease-in-out infinite alternate;
+}
+
+/* Snow falls far slower than rain and keeps falling well past the frame. */
+@keyframes rtl-snowfall-kf {
+  from { transform: translateY(0); }
+  to { transform: translateY(960px); }
+}
+.rtl-snowfall {
+  animation: rtl-snowfall-kf 9s linear infinite;
+}
+
+/* Sideways wander, nested inside the fall so flakes tumble rather than drop
+   on rails. Wind scales the amplitude via --rtl-amp. */
+@keyframes rtl-snowsway-kf {
+  from { transform: translateX(calc(var(--rtl-amp, 3px) * -1)); }
+  to { transform: translateX(var(--rtl-amp, 3px)); }
+}
+.rtl-snowsway {
+  animation: rtl-snowsway-kf 3s ease-in-out infinite alternate;
+}
+
+/* Hail is fast and near-vertical. */
+@keyframes rtl-hail-kf {
+  from { transform: translateY(0); }
+  to { transform: translateY(940px); }
+}
+.rtl-hail {
+  animation: rtl-hail-kf 0.4s linear infinite;
 }
 
 /* glitter dashes shimmering on the water */
@@ -216,10 +288,17 @@
   .rtl-fly,
   .rtl-firefly,
   .rtl-rain,
+  .rtl-snowfall,
+  .rtl-snowsway,
+  .rtl-hail,
   .rtl-lightning,
   .rtl-shooting-star,
   .rtl-rays,
+  .rtl-ray-pulse,
+  .rtl-godrays,
   .rtl-shimmer,
+  .rtl-wobble,
+  .rtl-streak,
   .rtl-ripple,
   .rtl-fog-drift,
   .rtl-smoke,
@@ -228,4 +307,9 @@
   .rtl-bolt {
     animation: none;
   }
+
+  /* The scene must still look finished, not paused: pin the elements whose
+     resting state is mid-animation to a sensible frame rather than 0%. */
+  .rtl-ray-pulse { opacity: 0.8; }
+  .rtl-shimmer { opacity: 0.85; }
 }

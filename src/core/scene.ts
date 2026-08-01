@@ -1,4 +1,5 @@
 import { moonState } from './moon'
+import { computeOptics, type OpticsState } from './optics'
 import { clamp, lerpHex, scenePalette, shadeHex, type ScenePalette } from './palette'
 import { clampLat, solarPosition } from './sun'
 import { weatherAt, type WeatherState } from './weather'
@@ -69,6 +70,8 @@ export interface SceneState {
   glitter: Glitter | null
   /** Directional key-light state shared across terrain, clouds, cabin. */
   lighting: LightingState
+  /** Derived atmospheric optics: aureole, godrays, twilight bands, alpenglow. */
+  optics: OpticsState
   flags: {
     isNight: boolean
     isGoldenHour: boolean
@@ -98,9 +101,12 @@ function overcast(p: ScenePalette, cloudDensity: number): ScenePalette {
   const lightIntensity = p.lightIntensity * (1 - 0.45 * cloudDensity)
   const gray = shadeHex('#93a0b1', 0.2 + 0.8 * lightIntensity)
   const mix = (c: string) => lerpHex(c, gray, t)
+  const glowCore = lerpHex(p.glowCore, gray, t * 0.8)
   return {
     sky: p.sky.map(mix) as ScenePalette['sky'],
-    glow: lerpHex(p.glow, gray, t * 0.8),
+    glow: glowCore,
+    glowCore,
+    glowEdge: lerpHex(p.glowEdge, gray, t * 0.8),
     haze: mix(p.haze),
     ramp: p.ramp.map(mix) as ScenePalette['ramp'],
     ambient: mix(p.ambient),
@@ -108,16 +114,25 @@ function overcast(p: ScenePalette, cloudDensity: number): ScenePalette {
   }
 }
 
+// Real measured decks beat anything synthesised from a single density: the
+// three cloud_cover_low/mid/high fields map straight onto the three families,
+// which is what stops every sky from looking like the same sky.
 function cloudMix(weather: WeatherState, sunElevationDeg: number): CloudMix {
   const d = weather.cloudDensity
-  // Stratus takes over as density approaches overcast; cumulus dominates the
-  // middle; cirrus streaks belong to mostly-clear skies.
-  const stratus = clamp((d - 0.6) / 0.4, 0, 1)
-  const cumulus = clamp((d - 0.1) * 2, 0, 1) * (1 - stratus * 0.8)
-  const cirrus = clamp(0.25 + d * 1.2, 0, 0.8) * (1 - clamp((d - 0.4) / 0.3, 0, 1))
+  // Fallbacks for the seeded ambient simulation, which has only one density:
+  // stratus takes over as it approaches overcast, cumulus dominates the middle,
+  // cirrus streaks belong to mostly-clear skies.
+  const stratus = weather.stratus ?? clamp((d - 0.6) / 0.4, 0, 1)
+  const cumulus =
+    weather.cumulus ?? clamp((d - 0.1) * 2, 0, 1) * (1 - stratus * 0.8)
+  const cirrus =
+    weather.cirrus ??
+    clamp(0.25 + d * 1.2, 0, 0.8) * (1 - clamp((d - 0.4) / 0.3, 0, 1))
   const dawnDusk = clamp(1 - Math.abs(sunElevationDeg) / 8, 0, 1)
   const calm = clamp(1 - weather.windSpeed / 0.45, 0, 1)
-  const fog = clamp(dawnDusk * calm * 0.8 + weather.rainIntensity * 0.25, 0, 1)
+  const ambientFog = dawnDusk * calm * 0.8 + weather.rainIntensity * 0.25
+  // A measured visibility beats the dawn heuristic whenever it is worse.
+  const fog = clamp(Math.max(weather.fogDensity ?? 0, ambientFog), 0, 1)
   return { cirrus, cumulus, stratus, fog }
 }
 
@@ -192,6 +207,7 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
     clouds: cloudMix(weather, sun.elevationDeg),
     glitter,
     lighting,
+    optics: computeOptics(sun.elevationDeg, sunScreen, weather),
     flags: {
       isNight: sun.elevationDeg < -6,
       isGoldenHour: sun.elevationDeg > -4 && sun.elevationDeg < 8,
