@@ -43,13 +43,17 @@ describe('Mountains', () => {
   })
 
   it('is darker at night than at noon', () => {
-    const fill = (p: typeof day) =>
+    // The far range is now a top-to-base gradient fill (a flat fill read as a
+    // single cutout with no sense of catching sky light near the crest), so
+    // day-vs-night is compared on the gradient's own top stop rather than a
+    // flat `fill` attribute.
+    const topStop = (p: typeof day) =>
       byTestId(inSvg(<Mountains palette={p} lighting={dayLight} />), 'mountains')!
-        .querySelector('path')!
-        .getAttribute('fill')!
+        .querySelector('#rtl-far-grad stop')!
+        .getAttribute('stop-color')!
     const lum = (hex: string) =>
       parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16)
-    expect(lum(fill(night))).toBeLessThan(lum(fill(day)))
+    expect(lum(topStop(night))).toBeLessThan(lum(topStop(day)))
   })
 })
 

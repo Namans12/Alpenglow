@@ -1,3 +1,4 @@
+import { moonLitPath } from '../core/moonPhase'
 import type { SceneState } from '../core/scene'
 
 export function Moon({
@@ -15,10 +16,13 @@ export function Moon({
   const cx = moon.x * 1600
   const cy = moon.y * 900
   const r = 34
-  // Mask a shadow disc out of the moon: covering it at new moon, fully off
-  // it at full moon. Waxing and waning shadows retreat to opposite sides.
-  const direction = moon.phase < 0.5 ? -1 : 1
-  const offset = direction * moon.illumination * 2.2 * r
+  // The lit region as a real terminator shape (half-circle limb + elliptical
+  // terminator arc) — not two equal-radius circles intersected, which is
+  // only correct exactly at half moon. Away from half moon that technique
+  // cut a deep circular bite out of the disc instead of the shallow curve a
+  // real gibbous/crescent terminator has ("Pac-Man" moon).
+  const waxing = moon.phase < 0.5
+  const litPath = moonLitPath(cx, cy, r, moon.illumination, waxing)
   const opacity = (1 - daylight * 0.6) * dim
   if (opacity < 0.05) return null
   return (
@@ -29,9 +33,11 @@ export function Moon({
           <stop offset="55%" stopColor="#e8ecf5" stopOpacity="0.1" />
           <stop offset="100%" stopColor="#e8ecf5" stopOpacity="0" />
         </radialGradient>
+        {/* Black background (dark by default) with the real lit-region path
+            painted white on top — the mask reveals exactly that shape. */}
         <mask id="rtl-moon-mask">
-          <circle cx={cx} cy={cy} r={r} fill="#ffffff" />
-          <circle cx={cx + offset} cy={cy} r={r} fill="#000000" />
+          <rect x={cx - r * 3} y={cy - r * 3} width={r * 6} height={r * 6} fill="#000000" />
+          <path d={litPath} fill="#ffffff" />
         </mask>
       </defs>
       <circle
@@ -41,6 +47,9 @@ export function Moon({
         fill="url(#rtl-moon-halo)"
         opacity={moon.illumination * (1 - daylight)}
       />
+      {/* The dark limb still reads faintly (earthshine), then the mask reveals
+          the real lit shape on top of it. */}
+      <circle cx={cx} cy={cy} r={r} fill="#3a3f52" opacity="0.35" />
       <g mask="url(#rtl-moon-mask)">
         <circle cx={cx} cy={cy} r={r} fill="#e8ecf5" />
         <circle cx={cx - 9} cy={cy - 7} r={6} fill="#c9d2e4" opacity="0.5" />

@@ -1,0 +1,214 @@
+import { useEffect, useMemo } from 'react'
+import * as THREE from 'three'
+import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { mulberry32 } from '../core/prng'
+import { bankY } from '../layers/geometry'
+import { toWorld } from './coords'
+
+const DEG2RAD = Math.PI / 180
+
+// Local cabin dimensions (before the whole group's yaw rotation), authored to
+// match the footprint House.tsx used: a 170-wide wall, a 64px roof rise.
+const WIDTH = 170
+const DEPTH = 80
+const WALL_H = 74
+const ROOF_RISE = 62
+const OVERHANG = 14
+// The one-point-perspective "receding side plane" the old flat SVG cabin
+// faked by hand-drawing a second trapezoid is, in real 3D, just what any box
+// looks like when it isn't viewed dead-on — so instead of moving the shared
+// orthographic camera (which every other 3D layer depends on staying
+// perfectly front-on), we yaw the cabin's own geometry a few degrees. That
+// reveals a genuine side face with its own real normal, lit independently
+// from the front wall by whatever direction the sun/moon actually is.
+const YAW_DEG = 16
+
+// Same footprint House.tsx (the SVG cabin) uses, and the same fix: bankY()
+// slopes downward across the cabin's ~250px width, so anchoring at a single
+// fixed screen Y left the far/side corner sitting over open water instead
+// of the ground mesh. Derived from the shore curve at the building's own
+// rightmost point (plus a margin) so it can't drift out of sync with
+// House.tsx or the shoreline curve again.
+const CABIN_X = 268
+const CABIN_RIGHT_EXTENT = 248
+const CABIN_Y = bankY(CABIN_X + CABIN_RIGHT_EXTENT) + 12
+
+/** A real hip roof over a rectangular footprint: 4 triangular faces meeting
+ *  at a single apex, corners pulled out by `overhang` past the wall footprint. */
+function buildHipRoofGeometry(width: number, depth: number, rise: number, overhang: number) {
+  const apex: [number, number, number] = [width / 2, rise, depth / 2]
+  const corners: Array<[number, number, number]> = [
+    [-overhang, 0, -overhang],
+    [width + overhang, 0, -overhang],
+    [width + overhang, 0, depth + overhang],
+    [-overhang, 0, depth + overhang],
+  ]
+  const positions: number[] = []
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i]
+    const b = corners[(i + 1) % 4]
+    positions.push(...a, ...b, ...apex)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.computeVertexNormals()
+  return geo
+}
+
+/**
+ * A tileable, neutral (near-white, pattern-only) log-course texture: a flat
+ * `meshStandardMaterial color` reads as painted plastic up close — exactly
+ * what made the box-and-roof cabin look "genuinely bad" next to real terrain
+ * relief — so a couple of horizontal log seams plus faint vertical grain
+ * give the wall an actual surface, cheaply, without a photographic asset.
+ * Kept neutral (not baking in the wall's own color) so it only ever
+ * MULTIPLIES whatever `color` the material is given — one static texture
+ * works at any time of day instead of needing to regenerate as the palette
+ * shifts.
+ */
+function useLogWallTexture(): THREE.Texture {
+  const texture = useMemo(() => {
+    const size = 64
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, size, size)
+    const rand = mulberry32(9001)
+    // Log-course seam, once per tile — repeated vertically via wrapT.
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(0, size - 2)
+    ctx.lineTo(size, size - 2)
+    ctx.stroke()
+    // Faint vertical grain streaks, seeded so they're stable across renders.
+    ctx.strokeStyle = 'rgba(0,0,0,0.1)'
+    ctx.lineWidth = 1
+    for (let x = 4; x < size; x += 6) {
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x + (rand() - 0.5) * 3, size)
+      ctx.stroke()
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.repeat.set(6, 3)
+    tex.needsUpdate = true
+    return tex
+  }, [])
+  useEffect(() => () => texture.dispose(), [texture])
+  return texture
+}
+
+/**
+ * The 3D replacement for layers/House.tsx's Cabin: real wall/roof/chimney
+ * geometry lit by the scene's actual directional lights, and physically
+ * modeled glass windows whose specular highlight genuinely tracks the
+ * sun/moon direction — the literal ask ("windows getting reflections of
+ * sun and moon") rather than a hand-placed diagonal SVG streak.
+ */
+export function CabinMesh({
+  palette,
+  windowsLit,
+  snowCover = 0,
+}: {
+  palette: ScenePalette
+  windowsLit: boolean
+  snowCover?: number
+}) {
+  const li = palette.lightIntensity
+  const wallColor = shadeHex(lerpHex('#8a6138', palette.ambient, 0.22), 0.35 + 0.65 * li)
+  const roofColor = shadeHex(lerpHex('#4c3a2c', palette.ambient, 0.15), 0.35 + 0.6 * li)
+  const stoneColor = shadeHex(lerpHex('#8a8d94', palette.ambient, 0.2), 0.35 + 0.65 * li)
+  const trimColor = shadeHex('#3a2c20', 0.4 + 0.55 * li)
+  const snowColor = lerpHex('#ffffff', palette.haze, 0.15)
+  const snow = Math.max(0, Math.min(1, snowCover))
+
+  const roofGeo = useMemo(
+    () => buildHipRoofGeometry(WIDTH, DEPTH, ROOF_RISE, OVERHANG),
+    [],
+  )
+  useEffect(() => () => roofGeo.dispose(), [roofGeo])
+  const wallTexture = useLogWallTexture()
+
+  // z=170: closer to the camera than every forest row (the nearest, NEAR_ROW,
+  // sits at 110 — see ForestInstances.tsx) so the cabin — the frontmost prop
+  // in the original composition — can never have a tree incorrectly render
+  // in front of it. Was 0 (behind the mid/near rows) until real depth
+  // testing exposed a tree poking in front of the roof.
+  const anchor = toWorld(CABIN_X, CABIN_Y, 170)
+  const windowEmissive = windowsLit ? '#ffcf7a' : '#000000'
+  const windowEmissiveIntensity = windowsLit ? 1.6 : 0
+
+  return (
+    <group position={anchor} rotation={[0, YAW_DEG * DEG2RAD, 0]}>
+      {/* walls */}
+      <mesh position={[WIDTH / 2, WALL_H / 2, DEPTH / 2]} castShadow receiveShadow>
+        <boxGeometry args={[WIDTH, WALL_H, DEPTH]} />
+        <meshStandardMaterial color={wallColor} map={wallTexture} roughness={0.82} metalness={0.02} />
+      </mesh>
+
+      {/* hip roof */}
+      <mesh position={[0, WALL_H, 0]} geometry={roofGeo} castShadow receiveShadow>
+        <meshStandardMaterial color={roofColor} roughness={0.65} side={THREE.DoubleSide} />
+      </mesh>
+      {snow > 0.15 && (
+        <mesh position={[0, WALL_H + 1.5, 0]} geometry={roofGeo} scale={0.55}>
+          <meshStandardMaterial
+            color={snowColor}
+            roughness={0.75}
+            transparent
+            opacity={0.5 + snow * 0.4}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
+
+      {/* chimney */}
+      <mesh position={[WIDTH * 0.68, WALL_H + ROOF_RISE * 0.55 + 24, DEPTH * 0.35]} castShadow>
+        <boxGeometry args={[18, 60, 18]} />
+        <meshStandardMaterial color={stoneColor} roughness={0.9} />
+      </mesh>
+
+      {/* front windows, embedded just proud of the front wall face (z = DEPTH) */}
+      {[38, 96].map((wx) => (
+        <mesh key={wx} position={[wx, WALL_H * 0.58, DEPTH + 0.6]}>
+          <planeGeometry args={[26, 22]} />
+          <meshPhysicalMaterial
+            color="#28405a"
+            roughness={0.08}
+            metalness={0.1}
+            clearcoat={1}
+            clearcoatRoughness={0.1}
+            reflectivity={0.9}
+            emissive={windowEmissive}
+            emissiveIntensity={windowEmissiveIntensity}
+          />
+        </mesh>
+      ))}
+      {/* side window, on the true side face (x = 0) */}
+      <mesh position={[-0.6, WALL_H * 0.6, DEPTH * 0.72]} rotation={[0, Math.PI / 2, 0]}>
+        <planeGeometry args={[16, 18]} />
+        <meshPhysicalMaterial
+          color="#28405a"
+          roughness={0.08}
+          metalness={0.1}
+          clearcoat={1}
+          clearcoatRoughness={0.1}
+          reflectivity={0.9}
+          emissive={windowEmissive}
+          emissiveIntensity={windowEmissiveIntensity * 0.8}
+        />
+      </mesh>
+
+      {/* door */}
+      <mesh position={[WIDTH * 0.14, WALL_H * 0.27, DEPTH + 0.6]}>
+        <planeGeometry args={[24, 40]} />
+        <meshStandardMaterial color={trimColor} roughness={0.85} />
+      </mesh>
+    </group>
+  )
+}

@@ -44,6 +44,17 @@ function parseDevOverride(): RealTimeLandscapeProps['devOverride'] | null {
   }
 }
 
+function parseRenderer(): RealTimeLandscapeProps['renderer'] {
+  if (typeof window === 'undefined') return 'auto'
+  const r = new URLSearchParams(window.location.search).get('renderer')
+  return r === 'webgl' || r === 'svg' ? r : 'auto'
+}
+
+function parseScene3D(): boolean {
+  if (typeof window === 'undefined') return false
+  return new URLSearchParams(window.location.search).get('scene3D') === '1'
+}
+
 export default function App() {
   // Live conditions from Open-Meteo once the viewer grants location access;
   // until then (or on denial/offline) both props fall back to the built-in
@@ -56,6 +67,8 @@ export default function App() {
         weather={weather}
         latitude={latitude}
         devOverride={devOverride ?? undefined}
+        renderer={parseRenderer()}
+        scene3D={parseScene3D()}
         style={{ position: 'fixed', inset: 0 }}
       />
       {!devOverride && weather?.label && (

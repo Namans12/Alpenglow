@@ -16,7 +16,11 @@ import type { WeatherState } from '../core/weather'
 
 const rng = mulberry32(999)
 
-const DROPS = Array.from({ length: 70 }, () => ({
+// 140, not the original 70: at a sparse count the short, thin drizzle streaks
+// this pool also supplies read as scattered scratches on a dark night sky
+// rather than the "very fine, very dense" mist the file's own header comment
+// describes — there just weren't enough of them on screen at once.
+const DROPS = Array.from({ length: 140 }, () => ({
   x: rng() * 1600,
   delay: rng(),
   duration: 0.5 + rng() * 0.4,
@@ -61,14 +65,19 @@ export function WeatherLayer({ weather }: { weather: WeatherState }) {
   const isHail = kind === 'hail'
   const isDrizzle = kind === 'drizzle'
 
-  const rainCount = isSnow ? 0 : Math.round(rainIntensity * DROPS.length)
+  // Real drizzle is a dense fine mist even when "light" — unlike rain, its
+  // on-screen density shouldn't crash toward zero just because the measured
+  // rate is low, or it reads as a handful of stray scratches instead of mist.
+  const rainCount = isSnow
+    ? 0
+    : Math.round((isDrizzle ? clamp(0.55 + rainIntensity * 0.45, 0, 1) : rainIntensity) * DROPS.length)
   const snowCount = Math.round(clamp(snowIntensity, 0, 1) * FLAKES.length)
   const hailCount = isHail ? Math.round(rainIntensity * HAIL.length) : 0
 
   // Drizzle is dense but each streak is tiny; heavy rain is the opposite.
-  const streakLen = isDrizzle ? 14 : 34 + rainIntensity * 26
-  const streakWidth = isDrizzle ? 1.1 : 1.8 + rainIntensity * 1.2
-  const streakOpacity = isDrizzle ? 0.34 : 0.5 + rainIntensity * 0.22
+  const streakLen = isDrizzle ? 12 : 34 + rainIntensity * 26
+  const streakWidth = isDrizzle ? 1 : 1.8 + rainIntensity * 1.2
+  const streakOpacity = isDrizzle ? 0.26 : 0.5 + rainIntensity * 0.22
   // Freezing precipitation reads glassy and cold.
   const streakColor = weather.freezing ? '#cfe4f2' : '#9fb6d8'
 

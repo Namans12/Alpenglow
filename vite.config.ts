@@ -8,5 +8,6 @@ export default defineConfig({
     environment: 'jsdom',
     // Testing Library auto-cleanup needs a global afterEach
     globals: true,
+    setupFiles: ['./src/test-setup.ts'],
   },
 })

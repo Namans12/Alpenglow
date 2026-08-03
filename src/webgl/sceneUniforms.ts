@@ -1,0 +1,94 @@
+// Pure mapping from the app's real SceneState onto the WebGL renderer's
+// uniform values. Kept separate from the renderer itself so the mapping
+// logic (units, ranges, clamping) is testable without a GL context.
+
+import {
+  buildTerrainProfile,
+  hexToRgb,
+  packTerrainProfile,
+  ridgeVertices,
+  type CabinPatch,
+} from './terrainProfile'
+import { FAR_RANGE_PATH, FOOTHILLS_PATH, LAKE_Y, MID_RANGE_PATH } from '../layers/geometry'
+import type { ScenePalette } from '../core/palette'
+
+export const CANVAS_W = 1600
+export const CANVAS_H = 900
+export const PROFILE_SAMPLES = 256
+
+// The cabin's screen footprint, matching House.tsx's `translate(268 763)`
+// group and the x-extent of its wall/roof polygons.
+const CABIN_X0 = 244
+const CABIN_X1 = 520
+
+export interface SceneUniforms {
+  sunElevationRad: number
+  /**
+   * 0..1, in the SHADER's y-up UV convention (1 = top of frame), NOT the
+   * app's own y-down screen-fraction convention that scene.sun.x/y use
+   * everywhere else (SVG draws at `sun.y * 900`, y-down). The vertex
+   * shader's fullscreen-triangle trick produces v_uv.y = 1 at the top of the
+   * frame and 0 at the bottom (standard NDC), so anything computed in the
+   * app's own convention has to be flipped (`1 - value`) before it means the
+   * same screen position inside the shader.
+   */
+  sunX: number
+  sunY: number
+  wind: number
+  haze: number
+  /** Also y-up-converted — see sunY. */
+  horizonV: number
+  terrainProfile: Float32Array
+  profileSamples: number
+}
+
+/**
+ * `sunElevationDeg`: real solar elevation in degrees.
+ * `sunX`/`sunY`: the app's own y-down screen-fraction position (scene.sun.x /
+ * scene.sun.y, the same values the SVG <Sun> draws at) — converted to the
+ * shader's y-up convention here, once, so every caller can keep passing the
+ * ordinary app-side value without needing to know the shader flips it.
+ * `windSpeed`/`hazeAmount`: already-normalised 0..1 scene channels.
+ * `windowsLit`: drives the cabin's warm reflected glow.
+ */
+export function buildSceneUniforms(params: {
+  sunElevationDeg: number
+  sunX: number
+  sunY: number
+  windSpeed: number
+  hazeAmount: number
+  palette: ScenePalette
+  windowsLit: boolean
+}): SceneUniforms {
+  const { sunElevationDeg, sunX, sunY, windSpeed, hazeAmount, palette, windowsLit } = params
+
+  const cabin: CabinPatch = {
+    x0: CABIN_X0,
+    x1: CABIN_X1,
+    wallColor: hexToRgb('#a67f4a'),
+    roofColor: hexToRgb('#4c3a2c'),
+    roofFraction: 0.4,
+    glowColor: hexToRgb('#ffd27a'),
+    glow: windowsLit ? 1 : 0,
+  }
+
+  const profile = buildTerrainProfile(
+    [
+      { vertices: ridgeVertices(FAR_RANGE_PATH, LAKE_Y), color: hexToRgb(palette.ramp[0]) },
+      { vertices: ridgeVertices(MID_RANGE_PATH, LAKE_Y), color: hexToRgb(palette.ramp[2]) },
+      { vertices: ridgeVertices(FOOTHILLS_PATH, LAKE_Y), color: hexToRgb(palette.ramp[3]) },
+    ],
+    { canvasWidth: CANVAS_W, canvasHeight: CANVAS_H, lakeY: LAKE_Y, samples: PROFILE_SAMPLES, cabin },
+  )
+
+  return {
+    sunElevationRad: (sunElevationDeg * Math.PI) / 180,
+    sunX,
+    sunY: 1 - sunY,
+    wind: Math.max(0, Math.min(1, windSpeed)),
+    haze: Math.max(0, Math.min(1, hazeAmount)),
+    horizonV: 1 - LAKE_Y / CANVAS_H,
+    terrainProfile: packTerrainProfile(profile),
+    profileSamples: profile.length,
+  }
+}

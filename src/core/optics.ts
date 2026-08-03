@@ -237,8 +237,16 @@ export function computeOptics(
   // bright moon through cirrus makes its own halo just as the sun does — so
   // it is NOT gated to daytime here; the renderer draws it around whichever
   // body is actually visible and bright enough to cast one.
+  //
+  // Was `bell(cirrus, 0.5, 0.34)` — a curve centred at cirrus=0.5 that only
+  // ever DECAYS away from that peak, so it never reached zero: even
+  // cirrus=0 (a genuinely clear sky, no ice crystals anywhere) evaluated to
+  // ~0.12, comfortably above the render threshold below, producing a full
+  // halo ring with no cirrus on screen to justify it. A halo needs cirrus to
+  // exist at all — the strength should ramp UP from zero as cirrus appears,
+  // not sit on a curve that's already substantial at zero.
   const cirrus = weather.cirrus ?? 0
-  const halo22 = clamp(bell(cirrus, 0.5, 0.34) * clamp(1 - stratus * 2, 0, 1), 0, 1)
+  const halo22 = clamp((cirrus - 0.15) / 0.35, 0, 1) * clamp(1 - stratus * 2, 0, 1)
 
   const smear = clamp((6 - sunElevationDeg) / 8, 0, 1)
   const glare = clamp(1 - Math.abs(sunElevationDeg) / 20, 0, 1)

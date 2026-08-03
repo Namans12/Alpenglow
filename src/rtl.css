@@ -10,6 +10,11 @@
   display: block;
   width: 100%;
   height: 100%;
+  /* Positioned, not just later in DOM order: CSS paints every positioned
+     element above every non-positioned (static) one regardless of source
+     order, so a static svg would sit BEHIND the WebGL canvas's absolutely
+     positioned host div no matter which one comes first in the markup. */
+  position: relative;
 }
 
 /* --- continuous ambient motion ------------------------------------- */

@@ -1,0 +1,155 @@
+import { Canvas, useThree } from '@react-three/fiber'
+import { useEffect } from 'react'
+import type { OrthographicCamera } from 'three'
+import type { ScenePalette } from '../core/palette'
+import type { CloudMix, LightingState } from '../core/scene'
+import { CabinMesh } from './CabinMesh'
+import { CloudBillboards } from './CloudBillboards'
+import { CANVAS_H, CANVAS_W } from './coords'
+import { ForestInstances } from './ForestInstances'
+import { GroundMesh } from './GroundMesh'
+import { MoonMesh } from './MoonMesh'
+import { SceneLighting } from './SceneLighting'
+import { DockMesh, RockMeshes } from './ShoreProps'
+import { TerrainMesh } from './TerrainMesh'
+
+const CAMERA_Z = 1200
+
+/**
+ * Points the default camera straight down -Z at the scene's center and sizes
+ * its orthographic frustum to cover the container at any real window aspect
+ * ratio — the same "xMidYMid slice" behavior the SVG's viewBox already gets
+ * for free, reimplemented here because Three has no viewBox equivalent.
+ *
+ * This can't be done via the <Canvas camera={{...}}> shorthand: R3F's default
+ * camera setup calls `camera.lookAt(0, 0, 0)` when no explicit rotation is
+ * given, which — for a camera positioned off-origin at (800, 450, 1200) to
+ * match this scene's coordinate convention — points it diagonally at the
+ * world origin instead of straight down -Z. That skewed the entire
+ * projection: geometry authored at small world X (the cabin, the left
+ * treeline) rendered shifted toward screen-center/right instead of at its
+ * authored position. Taking the camera over imperatively after mount and
+ * forcing an identity rotation is what actually fixes it.
+ */
+function FitCamera() {
+  const { camera, size } = useThree()
+
+  useEffect(() => {
+    const cam = camera as OrthographicCamera
+    const designAspect = CANVAS_W / CANVAS_H
+    const containerAspect = size.width / size.height
+    let halfW: number
+    let halfH: number
+    // "xMidYMid slice" is cover behavior: the content scales up until it
+    // fully covers the container, cropping whichever axis overflows — it
+    // never reveals more world than the design canvas contains. Concretely,
+    // for a container WIDER than the design frame, the full design WIDTH
+    // (1600) is what's visible (locked), and the covering scale factor then
+    // crops the HEIGHT down below 900 (zoomed in vertically) — not the other
+    // way around. This was backwards before: it locked the SMALLER axis and
+    // let the larger one overflow past the design canvas, which is "contain"
+    // (letterbox) behavior, not "cover" — at ultrawide aspect ratios that
+    // exposed empty space past the geometry's authored 0..1600 width, since
+    // widening halfW revealed world-space the terrain/forest/ground meshes
+    // don't extend into.
+    if (containerAspect > designAspect) {
+      // Wider than the design frame: lock width, crop height.
+      halfW = CANVAS_W / 2
+      halfH = halfW / containerAspect
+    } else {
+      // Taller/narrower than the design frame: lock height, crop width.
+      halfH = CANVAS_H / 2
+      halfW = halfH * containerAspect
+    }
+    cam.left = -halfW
+    cam.right = halfW
+    cam.top = halfH
+    cam.bottom = -halfH
+    cam.near = 0.1
+    cam.far = 3000
+    cam.position.set(CANVAS_W / 2, CANVAS_H / 2, CAMERA_Z)
+    cam.up.set(0, 1, 0)
+    cam.rotation.set(0, 0, 0)
+    cam.updateProjectionMatrix()
+  }, [camera, size])
+
+  return null
+}
+
+export interface TerrainForestCabinCanvasProps {
+  palette: ScenePalette
+  lighting: LightingState
+  snowLineFrac?: number
+  snowCover?: number
+  windowsLit: boolean
+  sunElevationDeg: number
+  sunX: number
+  sunVisible: boolean
+  moonElevationDeg: number
+  moonX: number
+  moonY: number
+  moonVisible: boolean
+  moonIllumination: number
+  moonPhase: number
+  clouds: CloudMix
+}
+
+/**
+ * The 3D replacement for Mountains + Forest + Cabin + Clouds + Moon + the
+ * ground/shore portion of Meadow (dock, rocks, grass): a single orthographic
+ * scene sized to exactly overlay the 1600×900 composition (see coords.ts),
+ * sitting between the WebGL sky/water canvas (below) and the SVG stack
+ * (above, which still owns sun flare art, weather particles, and the
+ * meadow's swaying grass/flowers for now). Putting clouds and the moon in the
+ * SAME depth-tested scene as the terrain is what lets the moon genuinely sit
+ * behind a passing cloud or dip behind a mountain ridge — real GPU
+ * depth-sorting, not a fixed SVG paint order. `gl={{ alpha: true }}` keeps
+ * everywhere this scene doesn't draw geometry transparent, so the sky/water
+ * canvas underneath shows through above the ridgeline and below the
+ * waterline exactly as it did with the flat SVG mountains.
+ */
+export function TerrainForestCabinCanvas(props: TerrainForestCabinCanvasProps) {
+  return (
+    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
+      <Canvas
+        orthographic
+        gl={{ alpha: true, antialias: true }}
+        shadows
+        dpr={[1, 2]}
+        style={{ display: 'block', width: '100%', height: '100%' }}
+      >
+        <FitCamera />
+        <SceneLighting
+          sunElevationDeg={props.sunElevationDeg}
+          sunX={props.sunX}
+          sunVisible={props.sunVisible}
+          moonElevationDeg={props.moonElevationDeg}
+          moonX={props.moonX}
+          moonVisible={props.moonVisible}
+          moonIllumination={props.moonIllumination}
+          lightIntensity={props.palette.lightIntensity}
+          ambientHex={props.palette.ambient}
+          night={props.lighting.night}
+        />
+        <TerrainMesh palette={props.palette} snowLineFrac={props.snowLineFrac} />
+        <ForestInstances
+          palette={props.palette}
+          lighting={props.lighting}
+          snowCover={props.snowCover}
+        />
+        <CabinMesh palette={props.palette} windowsLit={props.windowsLit} snowCover={props.snowCover} />
+        <GroundMesh palette={props.palette} snowCover={props.snowCover} />
+        <DockMesh palette={props.palette} />
+        <RockMeshes palette={props.palette} />
+        <MoonMesh
+          x={props.moonX}
+          y={props.moonY}
+          illumination={props.moonIllumination}
+          phase={props.moonPhase}
+          visible={props.moonVisible}
+        />
+        <CloudBillboards clouds={props.clouds} palette={props.palette} />
+      </Canvas>
+    </div>
+  )
+}

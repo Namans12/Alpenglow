@@ -1,5 +1,5 @@
 import { clamp, lerpHex, type ScenePalette } from '../core/palette'
-import type { OpticsState } from '../core/optics'
+import { HORIZON_PX, type OpticsState } from '../core/optics'
 
 // The sky is NOT a vertical gradient. It is brightest and warmest toward the
 // sun and deepest opposite it, with a pale band hugging the horizon where the
@@ -25,6 +25,7 @@ export function Sky({
   optics,
   sunElevationDeg,
   haze,
+  baseLayer = true,
 }: {
   palette: ScenePalette
   bloomX: number
@@ -32,6 +33,13 @@ export function Sky({
   optics: OpticsState
   sunElevationDeg: number
   haze: number
+  /**
+   * False when the WebGL hybrid renderer already owns the base sky colour
+   * field and its own (continuous, non-keyframed) aureole — this component
+   * then draws only the extras it doesn't model: the anti-solar deepening
+   * tint, the horizon haze band, and the twilight bands.
+   */
+  baseLayer?: boolean
 }) {
   const { aureole, twilight } = optics
   const sunX = Math.round(bloomX * CANVAS_W)
@@ -138,7 +146,7 @@ export function Sky({
         )}
       </defs>
 
-      <rect width={CANVAS_W} height={CANVAS_H} fill="url(#rtl-sky-grad)" />
+      {baseLayer && <rect width={CANVAS_W} height={CANVAS_H} fill="url(#rtl-sky-grad)" />}
       <rect
         width={CANVAS_W}
         height={CANVAS_H}
@@ -149,11 +157,20 @@ export function Sky({
 
       {twilight && (
         <g data-testid="twilight-bands" mask="url(#rtl-antisolar)">
+          {/* Both rects used to extend down to y=702 (near the lake), but the
+              opaque Mountains layer (drawn after Sky, silhouette reaching well
+              above that) painted over almost the entire band every time —
+              the bright base of each gradient (the "0%" stop, meant to sit
+              right at the horizon) was hidden behind the ridge, leaving only
+              the already-faded upper edge in the open sky. HORIZON_PX is this
+              scene's ridgeline convention (see core/optics.ts) — capping the
+              bands there instead keeps the bright base above the silhouette,
+              where it's actually visible. */}
           <rect
             x="0"
             y={twilight.shadowTopY}
             width={CANVAS_W}
-            height={Math.max(0, 702 - twilight.shadowTopY)}
+            height={Math.max(0, HORIZON_PX - twilight.shadowTopY)}
             fill="url(#rtl-earth-shadow)"
           />
           <rect
@@ -166,7 +183,7 @@ export function Sky({
         </g>
       )}
 
-      {aureole.alpha > 0.02 && (
+      {baseLayer && aureole.alpha > 0.02 && (
         <rect
           data-testid="horizon-bloom"
           width={CANVAS_W}

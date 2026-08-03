@@ -1,0 +1,121 @@
+// Pure heightfield builder for the 3D ground/shore replacement of
+// Meadow.tsx's flat single-fill polygon — the single biggest offender found
+// in the post-hoc audit: a flat vector shape with a perfectly smooth curve
+// boundary, sitting directly against the WebGL water it's supposed to meet.
+//
+// Real ground isn't flat either optically or physically: it recedes toward
+// the viewer, which (under this scene's orthographic camera) is expressed as
+// a Z tilt from the shoreline to the near edge of frame, not a screen-space
+// change. That tilt is what gives the grass a real lit/shadowed gradient
+// instead of one flat fill, exactly like terrainGeometry.ts did for the
+// mountains. Kept GL-free and pure so it's unit-testable the same way.
+
+import { mulberry32 } from '../core/prng'
+import { toWorld } from './coords'
+
+export interface GroundParams {
+  /** Shoreline height (screen-space y, y-down) at a given x — see bankY(). */
+  shoreY: (x: number) => number
+  /** Bottom edge of the frame, screen-space y-down (typically 900). */
+  bottomY: number
+  columns: number
+  rows: number
+  /** Depth at the shoreline (furthest from camera). */
+  farZ: number
+  /** Depth at the bottom/near edge of frame (closest to camera). */
+  nearZ: number
+  reliefAmplitude: number
+  seed: number
+}
+
+export interface GroundGrid {
+  /** World-space xyz per vertex, already Y-flipped — see coords.ts. */
+  positions: Float32Array
+  indices: Uint32Array
+  /** Per-vertex 0 (at the shoreline) .. 1 (at the near edge of frame). */
+  rowT: Float32Array
+  columns: number
+  rows: number
+}
+
+export function buildGroundGrid(params: GroundParams): GroundGrid {
+  const { shoreY, bottomY, columns, rows, farZ, nearZ, reliefAmplitude, seed } = params
+  const positions = new Float32Array(columns * rows * 3)
+  const rowT = new Float32Array(columns * rows)
+  const rand = mulberry32(seed)
+  const colJitter = Array.from({ length: columns }, () => rand())
+
+  let p = 0
+  for (let c = 0; c < columns; c++) {
+    const x = (c / Math.max(1, columns - 1)) * 1600
+    const sy = shoreY(x)
+    const jitter = colJitter[c]
+    for (let r = 0; r < rows; r++) {
+      const t = r / Math.max(1, rows - 1)
+      const y = sy + t * (bottomY - sy)
+      const baseZ = farZ + (nearZ - farZ) * t
+      // No relief right at the shoreline seam (keeps the grass/water edge
+      // clean); texture grows toward the viewer.
+      const noise =
+        Math.sin(x * 0.018 + jitter * 6.283) * 0.6 + Math.sin(x * 0.05 + jitter * 3.14) * 0.4
+      const z = baseZ + reliefAmplitude * t * noise
+      const [wx, wy, wz] = toWorld(x, y, z)
+      positions[p * 3] = wx
+      positions[p * 3 + 1] = wy
+      positions[p * 3 + 2] = wz
+      rowT[p] = t
+      p++
+    }
+  }
+
+  const indices: number[] = []
+  for (let c = 0; c < columns - 1; c++) {
+    for (let r = 0; r < rows - 1; r++) {
+      const a = c * rows + r
+      const b = (c + 1) * rows + r
+      const c2 = c * rows + r + 1
+      const d = (c + 1) * rows + r + 1
+      indices.push(a, b, c2, b, d, c2)
+    }
+  }
+
+  return { positions, indices: Uint32Array.from(indices), rowT, columns, rows }
+}
+
+export interface RGB {
+  r: number
+  g: number
+  b: number
+}
+
+/**
+ * Patchy grass colour: blends two green tones via a cheap per-vertex hash
+ * (not just rowT) so the ground reads as textured turf rather than a flat
+ * fill or a smooth gradient — real grass has patch-to-patch variation that
+ * has nothing to do with distance from camera. Snow (if any) whitens
+ * uniformly over the top, heaviest away from the shoreline.
+ */
+export function groundColors(
+  positions: Float32Array,
+  rowT: Float32Array,
+  opts: { base: RGB; patch: RGB; snow: RGB; snowCoverage: number },
+): Float32Array {
+  const out = new Float32Array(rowT.length * 3)
+  for (let i = 0; i < rowT.length; i++) {
+    const x = positions[i * 3]
+    const z = positions[i * 3 + 2]
+    const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1
+    const patchT = hash * 0.6
+    let r = opts.base.r + (opts.patch.r - opts.base.r) * patchT
+    let g = opts.base.g + (opts.patch.g - opts.base.g) * patchT
+    let b = opts.base.b + (opts.patch.b - opts.base.b) * patchT
+    const snowT = rowT[i] * opts.snowCoverage
+    r += (opts.snow.r - r) * snowT
+    g += (opts.snow.g - g) * snowT
+    b += (opts.snow.b - b) * snowT
+    out[i * 3] = r
+    out[i * 3 + 1] = g
+    out[i * 3 + 2] = b
+  }
+  return out
+}

@@ -138,14 +138,17 @@ export function CloudSystem({
               // Far clouds dissolve toward the sky colour.
               opacity={1 - hazeMix(c.t) * 0.55}
             />
-            {/* Rim light on the sun side — skipped for distant silhouettes. */}
+            {/* Rim light on the sun side — skipped for distant silhouettes.
+                Blurred (see rtl-cloud-rim-blur) so it reads as a soft
+                backlit glow instead of tracing every crease in the outline. */}
             {c.t > 0.35 && (
               <path
                 d={c.d}
                 fill="none"
                 stroke={rimColor}
-                strokeWidth={1.6}
+                strokeWidth={2.4}
                 opacity={0.28 + warmth * 0.5}
+                filter="url(#rtl-cloud-rim-blur)"
                 transform={`translate(${(keyX * -4).toFixed(1)} -2)`}
               />
             )}
@@ -158,6 +161,15 @@ export function CloudSystem({
   return (
     <g data-testid="clouds">
       <defs>
+        {/* Softens the rim-light stroke below into a diffuse backlit glow.
+            Stroking a cumulus path's full outline at a crisp 1.6px width
+            traces every little lobe/crease in its bumpy silhouette — at
+            partial cloud cover that read as scratchy line-art hatching
+            across the puffs instead of a soft sunward highlight, breaking
+            from the clean flat-gradient style every other shape here uses. */}
+        <filter id="rtl-cloud-rim-blur" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="2.2" />
+        </filter>
         {/* Mid deck: lit top, shadowed base, underlit belly at low sun. */}
         <linearGradient id="rtl-cumulus-grad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={lerpHex(topLight, palette.glowCore, warmth * 0.3)} />

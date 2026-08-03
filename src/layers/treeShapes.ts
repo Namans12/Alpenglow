@@ -24,6 +24,11 @@ export interface TreeInstance {
   t: number
   /** Dead standing trunk: no foliage, breaks up the canopy line. */
   snag: boolean
+  /** This tree's actual height/crown radius — kept alongside the flattened
+   *  2D `d` silhouette so a 3D consumer (three/ForestInstances.tsx) can build
+   *  real cone geometry from the same placement without re-deriving it. */
+  height: number
+  halfWidth: number
 }
 
 /**
@@ -148,6 +153,8 @@ export function buildTreeRow(
         lean: (r() - 0.5) * 7,
         t: depth,
         snag,
+        height: h,
+        halfWidth: hw,
       })
     }
   }

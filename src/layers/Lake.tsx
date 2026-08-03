@@ -89,6 +89,7 @@ export function Lake({
   lighting,
   weather,
   windowsLit = false,
+  renderWater = true,
 }: {
   palette: ScenePalette
   glitter: Glitter | null
@@ -97,6 +98,13 @@ export function Lake({
   weather: WeatherState
   /** Cabin windows lay long vertical smears across still water at night. */
   windowsLit?: boolean
+  /**
+   * False when the WebGL hybrid renderer owns the water's base fill,
+   * Fresnel gradient, terrain reflection and sun glitter. This component
+   * then draws only the parts WebGL doesn't model: whitecap texture, rain
+   * response, the shore-shade/glint seam dressing, and cabin light smears.
+   */
+  renderWater?: boolean
 }) {
   const { warmth, night } = lighting
   const rain = weather.rainIntensity
@@ -164,12 +172,14 @@ export function Lake({
       </defs>
 
       {/* base water */}
-      <rect x="0" y={LAKE_Y} width={CANVAS_W} height={WATER_H} fill="url(#rtl-lake-grad)" />
+      {renderWater && (
+        <rect x="0" y={LAKE_Y} width={CANVAS_W} height={WATER_H} fill="url(#rtl-lake-grad)" />
+      )}
 
       {/* Broken, wobbling terrain reflection. Each slice drifts horizontally on
           its own phase — that independent motion kills the "mirrored polygon"
           look far more effectively than any amount of blur. */}
-      {reflectionStrength > 0.05 && (
+      {renderWater && reflectionStrength > 0.05 && (
         <g data-testid="reflection" opacity={0.42 * reflectionStrength}>
           {SLICES.map((s, i) => (
             <g key={i} clipPath={`url(#rtl-slice-${i})`}>
@@ -199,25 +209,27 @@ export function Lake({
       )}
 
       {/* long-period surface streaks */}
-      <g clipPath="url(#rtl-lake-clip)">
-        {STREAKS.map((s, i) => (
-          <rect
-            key={i}
-            x={s.x}
-            y={s.y}
-            width={s.w}
-            height={1.5 + s.depth * 2}
-            rx={1}
-            fill={lerpHex(reflectedSky, '#ffffff', 0.3)}
-            opacity={s.opacity * (0.4 + choppy * 0.8)}
-            className="rtl-streak"
-            style={{
-              animationDuration: `${s.duration.toFixed(0)}s`,
-              animationDelay: `${s.delay.toFixed(0)}s`,
-            }}
-          />
-        ))}
-      </g>
+      {renderWater && (
+        <g clipPath="url(#rtl-lake-clip)">
+          {STREAKS.map((s, i) => (
+            <rect
+              key={i}
+              x={s.x}
+              y={s.y}
+              width={s.w}
+              height={1.5 + s.depth * 2}
+              rx={1}
+              fill={lerpHex(reflectedSky, '#ffffff', 0.3)}
+              opacity={s.opacity * (0.4 + choppy * 0.8)}
+              className="rtl-streak"
+              style={{
+                animationDuration: `${s.duration.toFixed(0)}s`,
+                animationDelay: `${s.delay.toFixed(0)}s`,
+              }}
+            />
+          ))}
+        </g>
+      )}
 
       {/* Whitecaps have a sharp real-world onset at Beaufort 3 (~3.4 m/s). */}
       {whitecaps && (
@@ -242,7 +254,7 @@ export function Lake({
       {/* The glitter column. Width comes from surface roughness, so it is a
           tight brilliant point on glassy water and a long dim road in a breeze
           — not a fixed stack of dashes at every wind speed. */}
-      {glitter && glitterBrightness > 0.02 && (
+      {renderWater && glitter && glitterBrightness > 0.02 && (
         <g data-testid="glitter" opacity={glitterBrightness} clipPath="url(#rtl-lake-clip)">
           {GLITTER_ROWS.map((g, i) => {
             const w = baseWidth * g.widthScale

@@ -70,19 +70,28 @@ export function Stars({ opacity }: { opacity: number }) {
   )
 }
 
+/**
+ * A meteor streak, not a plain uniform-width segment — a flat line with no
+ * taper reads as an ambiguous stray mark (a user mistook it for a rendering
+ * glitch) rather than an obvious shooting star. A gradient tail fading away
+ * from a bright head fixes that; the tail also points opposite the group's
+ * own travel direction (rtl.css's rtl-shoot-kf goes from (1250,70) toward
+ * (350,380), i.e. down-and-left), so the streak visually trails behind the
+ * head instead of pointing off at an unrelated angle.
+ */
 export function ShootingStar({ active }: { active: boolean }) {
   if (!active) return null
   return (
     <g className="rtl-shooting-star" data-testid="shooting-star">
-      <line
-        x1="0"
-        y1="0"
-        x2="90"
-        y2="30"
-        stroke="#ffffff"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-      />
+      <defs>
+        <linearGradient id="rtl-shootgrad" x1="90" y1="-31" x2="0" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#eaf2ff" stopOpacity="0" />
+          <stop offset="70%" stopColor="#eaf2ff" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.95" />
+        </linearGradient>
+      </defs>
+      <line x1="90" y1="-31" x2="0" y2="0" stroke="url(#rtl-shootgrad)" strokeWidth="2.5" strokeLinecap="round" />
+      <circle cx="0" cy="0" r="2.4" fill="#ffffff" />
     </g>
   )
 }
