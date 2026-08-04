@@ -173,6 +173,7 @@ export function RealTimeLandscape({
           windowsLit={scene.flags.windowsLit}
           sunElevationDeg={scene.sun.elevationDeg}
           sunX={scene.sun.x}
+          sunY={scene.sun.y}
           sunVisible={scene.sun.visible}
           moonElevationDeg={scene.moon.elevationDeg}
           moonX={scene.moon.x}
@@ -181,6 +182,9 @@ export function RealTimeLandscape({
           moonIllumination={scene.moon.illumination}
           moonPhase={scene.moon.phase}
           clouds={scene.clouds}
+          weather={scene.weather}
+          fogAmount={scene.clouds.fog}
+          optics={scene.optics}
         />
       )}
       <svg
@@ -197,6 +201,7 @@ export function RealTimeLandscape({
           sunElevationDeg={scene.sun.elevationDeg}
           haze={scene.weather.hazeAmount ?? 0.15}
           baseLayer={!useWebgl}
+          renderTwilight={!scene3D}
         />
         <Stars opacity={scene.starOpacity} />
         <ShootingStar active={scene.flags.isNight} />
@@ -240,6 +245,9 @@ export function RealTimeLandscape({
             sunY={scene.sun.y * 900}
           />
         )}
+        {/* In scene3D mode, three/GodrayShafts.tsx renders the equivalent
+            inside TerrainForestCabinCanvas, occluded by real terrain depth
+            instead of this component's flat FAR_RANGE_PATH mask. */}
         {!scene3D && (
           <CloudSystem
             clouds={scene.clouds}
@@ -251,7 +259,7 @@ export function RealTimeLandscape({
             windDirX={scene.weather.windDirX ?? 1}
           />
         )}
-        <Rainbow rainbow={scene.optics.rainbow} />
+        {!scene3D && <Rainbow rainbow={scene.optics.rainbow} />}
         {!scene3D && (
           <>
             <Mountains
@@ -275,12 +283,13 @@ export function RealTimeLandscape({
           windowsLit={scene.flags.windowsLit}
           renderWater={!useWebgl}
         />
-        <Fog amount={scene.clouds.fog} palette={scene.sky} />
+        {!scene3D && <Fog amount={scene.clouds.fog} palette={scene.sky} />}
         <Meadow
           palette={scene.sky}
           wind={scene.wind}
           snowCover={scene.weather.snowCover ?? 0}
           renderGround={!scene3D}
+          renderVegetation={!scene3D}
         />
         {!scene3D && (
           <Cabin
@@ -293,7 +302,7 @@ export function RealTimeLandscape({
         )}
         <Birds active={scene.flags.birdsActive} />
         <Fireflies active={scene.flags.firefliesActive} />
-        <WeatherLayer weather={scene.weather} />
+        {!scene3D && <WeatherLayer weather={scene.weather} />}
         <Finish />
       </svg>
       {time.mode === 'scrub' && !devOverride && (

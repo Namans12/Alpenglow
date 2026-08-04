@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { clamp, lerpHex, type ScenePalette } from '../core/palette'
+import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
 import { hexToRgb } from '../webgl/terrainProfile'
 import { buildGroundGrid, groundColors } from './groundGeometry'
@@ -12,6 +13,48 @@ const BOTTOM_Y = 900
 // to the viewer in the original composition.
 const FAR_Z = 130
 const NEAR_Z = 260
+
+/**
+ * A tileable grayscale bump map (blotchy speckle, standing in for individual
+ * grass blades/tufts) applied as `bumpMap` — the ground was pure flat vertex
+ * colour with nothing to catch a raking light at the one part of the scene
+ * closest to the camera. `bumpMap` only needs a height channel (unlike a true
+ * tangent-space normal map), so this is cheap to author procedurally.
+ */
+function useGrassBumpTexture(): THREE.Texture {
+  const texture = useMemo(() => {
+    const size = 128
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#808080'
+    ctx.fillRect(0, 0, size, size)
+    const rand = mulberry32(5150)
+    // Short, mostly-vertical strokes at random positions/lengths — reads as
+    // a scatter of individual grass tufts rather than a uniform grain.
+    for (let i = 0; i < 500; i++) {
+      const x = rand() * size
+      const y = rand() * size
+      const len = 2 + rand() * 5
+      const lean = (rand() - 0.5) * 2
+      const shade = 90 + rand() * 110
+      ctx.strokeStyle = `rgb(${shade},${shade},${shade})`
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + lean, y - len)
+      ctx.stroke()
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.needsUpdate = true
+    return tex
+  }, [])
+  useEffect(() => () => texture.dispose(), [texture])
+  return texture
+}
 
 /**
  * The 3D replacement for the ground/shore portion of Meadow.tsx: a real
@@ -28,6 +71,7 @@ export function GroundMesh({
   snowCover?: number
 }) {
   const snow = clamp(snowCover, 0, 1)
+  const bumpTexture = useGrassBumpTexture()
 
   const geometry = useMemo(() => {
     const grid = buildGroundGrid({
@@ -37,7 +81,7 @@ export function GroundMesh({
       rows: 8,
       farZ: FAR_Z,
       nearZ: NEAR_Z,
-      reliefAmplitude: 5,
+      reliefAmplitude: 12,
       seed: 4242,
     })
     const colors = groundColors(grid.positions, grid.rowT, {
@@ -49,6 +93,7 @@ export function GroundMesh({
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(grid.positions, 3))
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    geo.setAttribute('uv', new THREE.BufferAttribute(grid.uvs, 2))
     geo.setIndex(new THREE.BufferAttribute(grid.indices, 1))
     geo.computeVertexNormals()
     return geo
@@ -59,7 +104,14 @@ export function GroundMesh({
 
   return (
     <mesh geometry={geometry} receiveShadow>
-      <meshStandardMaterial vertexColors roughness={0.95} metalness={0} side={THREE.DoubleSide} />
+      <meshStandardMaterial
+        vertexColors
+        bumpMap={bumpTexture}
+        bumpScale={0.6}
+        roughness={0.95}
+        metalness={0}
+        side={THREE.DoubleSide}
+      />
     </mesh>
   )
 }

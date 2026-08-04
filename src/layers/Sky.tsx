@@ -26,6 +26,7 @@ export function Sky({
   sunElevationDeg,
   haze,
   baseLayer = true,
+  renderTwilight = true,
 }: {
   palette: ScenePalette
   bloomX: number
@@ -40,6 +41,12 @@ export function Sky({
    * tint, the horizon haze band, and the twilight bands.
    */
   baseLayer?: boolean
+  /**
+   * False when three/TwilightSky.tsx already draws Earth's shadow + Belt of
+   * Venus as real depth-tested geometry (scene3D mode) — avoids painting the
+   * same bands twice.
+   */
+  renderTwilight?: boolean
 }) {
   const { aureole, twilight } = optics
   const sunX = Math.round(bloomX * CANVAS_W)
@@ -155,7 +162,7 @@ export function Sky({
       />
       <rect width={CANVAS_W} height={CANVAS_H} fill="url(#rtl-sky-haze)" />
 
-      {twilight && (
+      {twilight && renderTwilight && (
         <g data-testid="twilight-bands" mask="url(#rtl-antisolar)">
           {/* Both rects used to extend down to y=702 (near the lake), but the
               opaque Mountains layer (drawn after Sky, silhouette reaching well

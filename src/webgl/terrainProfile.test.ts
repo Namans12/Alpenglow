@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildTerrainProfile,
+  forestCanopyTopAt,
   hexToRgb,
   packTerrainProfile,
   parsePolylineVertices,
   ridgeVertices,
   sampleY,
+  type ForestTree,
   type TerrainLayer,
 } from './terrainProfile'
 
@@ -170,6 +172,98 @@ describe('buildTerrainProfile', () => {
   it('is deterministic for the same inputs', () => {
     const opts = { canvasWidth: 1600, canvasHeight: 900, lakeY: 700, samples: 32 }
     expect(buildTerrainProfile([far, mid], opts)).toEqual(buildTerrainProfile([far, mid], opts))
+  })
+})
+
+describe('forestCanopyTopAt', () => {
+  const trees: ForestTree[] = [
+    { x: 100, y: 674, height: 40, halfWidth: 10, snag: false },
+    { x: 300, y: 674, height: 60, halfWidth: 8, snag: false },
+    { x: 500, y: 674, height: 40, halfWidth: 10, snag: true },
+  ]
+
+  it('returns null in a gap between trees', () => {
+    expect(forestCanopyTopAt(trees, 200)).toBeNull()
+  })
+
+  it('returns the canopy top (y - height) within a tree\'s footprint', () => {
+    expect(forestCanopyTopAt(trees, 100)).toBeCloseTo(674 - 40, 5)
+  })
+
+  it('ignores snags (no foliage silhouette)', () => {
+    expect(forestCanopyTopAt(trees, 500)).toBeNull()
+  })
+
+  it('picks the tallest (smallest-y) canopy when footprints overlap', () => {
+    const overlapping: ForestTree[] = [
+      { x: 100, y: 674, height: 30, halfWidth: 20, snag: false },
+      { x: 105, y: 674, height: 80, halfWidth: 20, snag: false },
+    ]
+    expect(forestCanopyTopAt(overlapping, 100)).toBeCloseTo(674 - 80, 5)
+  })
+})
+
+describe('buildTerrainProfile with a forest patch', () => {
+  const far: TerrainLayer = {
+    vertices: [
+      { x: 0, y: 200 },
+      { x: 1600, y: 200 },
+    ],
+    color: { r: 0.5, g: 0.5, b: 0.6 },
+  }
+  const forestColor = { r: 0.1, g: 0.3, b: 0.1 }
+
+  it("gives a tree's own column its canopy boundary, even though the mountain reaches higher", () => {
+    const profile = buildTerrainProfile([far], {
+      canvasWidth: 1600,
+      canvasHeight: 900,
+      lakeY: 700,
+      samples: 1600,
+      forest: {
+        trees: [{ x: 800, y: 674, height: 40, halfWidth: 10, snag: false }],
+        color: forestColor,
+      },
+    })
+    const atTree = profile.find((s) => Math.abs(s.u * 1600 - 800) < 1)!
+    expect(atTree.color).toEqual(forestColor)
+    expect(atTree.ridgeV).toBeCloseTo((674 - 40) / 900, 2)
+  })
+
+  it('leaves the mountain boundary untouched in gaps between trees', () => {
+    const profile = buildTerrainProfile([far], {
+      canvasWidth: 1600,
+      canvasHeight: 900,
+      lakeY: 700,
+      samples: 1600,
+      forest: {
+        trees: [{ x: 800, y: 674, height: 40, halfWidth: 10, snag: false }],
+        color: forestColor,
+      },
+    })
+    const inGap = profile.find((s) => Math.abs(s.u * 1600 - 100) < 1)!
+    expect(inGap.color).toEqual(far.color)
+  })
+
+  it('lets the cabin patch still win over the forest where their columns overlap', () => {
+    const cabin = {
+      x0: 790,
+      x1: 810,
+      wallColor: { r: 0.6, g: 0.4, b: 0.2 },
+      roofColor: { r: 0.2, g: 0.15, b: 0.1 },
+      roofFraction: 0.4,
+      glowColor: { r: 1, g: 0.8, b: 0.4 },
+      glow: 0,
+    }
+    const profile = buildTerrainProfile([far], {
+      canvasWidth: 1600,
+      canvasHeight: 900,
+      lakeY: 700,
+      samples: 1600,
+      forest: { trees: [{ x: 800, y: 674, height: 40, halfWidth: 20, snag: false }], color: forestColor },
+      cabin,
+    })
+    const atCabin = profile.find((s) => Math.abs(s.u * 1600 - 800) < 1)!
+    expect(atCabin.color).not.toEqual(forestColor)
   })
 })
 

@@ -1,6 +1,6 @@
-import { mulberry32 } from '../core/prng'
 import type { OpticsState } from '../core/optics'
 import type { ScenePalette } from '../core/palette'
+import { buildGodrayShafts } from '../three/godrayPlacement'
 import { FAR_RANGE_PATH } from './geometry'
 
 // Crepuscular rays. Physically these are parallel shafts of sunlit haze seen in
@@ -16,23 +16,7 @@ import { FAR_RANGE_PATH } from './geometry'
 // naturally, and the far range is also punched out of the mask so nothing
 // glows through a peak.
 
-const RAYS = (() => {
-  const rng = mulberry32(4801)
-  const out: Array<{ angle: number; halfWidthDeg: number; length: number; opacity: number }> = []
-  let angle = -100
-  while (angle < 100) {
-    const halfWidthDeg = 0.9 + rng() * 3.4
-    out.push({
-      angle,
-      halfWidthDeg,
-      length: 900 + rng() * 700,
-      opacity: 0.3 + rng() * 0.7,
-    })
-    // Uneven gaps, and occasionally a close pair — real cloud gaps do this.
-    angle += rng() < 0.22 ? 1.5 + rng() * 1.5 : 9 + rng() * 16
-  }
-  return out
-})()
+const RAYS = buildGodrayShafts(4801)
 
 export function GodRays({
   optics,

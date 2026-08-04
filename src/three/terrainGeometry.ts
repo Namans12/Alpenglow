@@ -10,7 +10,7 @@
 // like webgl/terrainProfile.ts already is — only the consuming R3F component
 // needs a real context.
 
-import { mulberry32 } from '../core/prng'
+import { fbm1D } from './noise'
 import { sampleY, type Vec2 } from '../webgl/terrainProfile'
 import { toWorld } from './coords'
 
@@ -47,16 +47,11 @@ export function buildHeightfieldGrid(params: HeightfieldParams): HeightfieldGrid
   const { ridge, lakeY, columns, rows, baseZ, reliefAmplitude, seed } = params
   const positions = new Float32Array(columns * rows * 3)
   const rowT = new Float32Array(columns * rows)
-  const rand = mulberry32(seed)
-  // Per-column phase jitter so the ridged noise doesn't repeat identically
-  // across the width — a perfectly periodic bump reads as a machined surface.
-  const colJitter = Array.from({ length: columns }, () => rand())
 
   let p = 0
   for (let c = 0; c < columns; c++) {
     const x = (c / Math.max(1, columns - 1)) * 1600
     const ridgeY = sampleY(ridge, x)
-    const jitter = colJitter[c]
     for (let r = 0; r < rows; r++) {
       const t = r / Math.max(1, rows - 1)
       const y = ridgeY + t * (lakeY - ridgeY)
@@ -64,9 +59,23 @@ export function buildHeightfieldGrid(params: HeightfieldParams): HeightfieldGrid
       // the waterline — real ridgelines carry the deepest facets along their
       // spine, not down at the shore.
       const taper = Math.pow(1 - t, 1.6)
-      const ridgedNoise =
-        Math.sin(x * 0.014 + jitter * 6.283) * 0.6 +
-        Math.sin(x * 0.047 + jitter * 3.14) * 0.4
+      // 4 octaves of fbm instead of two summed sine waves — a sine (even two
+      // summed at fixed frequencies) is perfectly periodic, so every ridge
+      // repeated the exact same bump shape at the exact same spacing and
+      // read as a machined, corrugated "curtain" rather than real rock. The
+      // old version was also a pure function of x alone (only its amplitude
+      // varied by row, via taper), so every column was one perfectly
+      // straight vertical streak from crest to base; nudging the sample
+      // point slightly by t breaks that up without decorrelating adjacent
+      // rows enough to look glitchy.
+      // Smoothed value noise rarely swings near its theoretical ±1 bound the
+      // way a sine wave reliably does every cycle — its typical excursions
+      // are much gentler, which read as almost no relief at all next to the
+      // old sine version. A contrast boost (push values outward, preserving
+      // sign) restores comparable visual roughness without losing the
+      // non-periodic shape that fixed the "curtain fold" repeat.
+      const raw = fbm1D(seed, x * 0.018 + t * 2.5, 4)
+      const ridgedNoise = Math.sign(raw) * Math.pow(Math.abs(raw), 0.6) * 1.4
       const z = baseZ + reliefAmplitude * taper * ridgedNoise
       const [wx, wy, wz] = toWorld(x, y, z)
       positions[p * 3] = wx
@@ -101,18 +110,40 @@ export interface RGB {
  * Blends a rock base color toward a snow color near the ridge crest
  * (rowT close to 0), scaled by real snow coverage — snow settles on upper
  * slopes first as the freezing level rises, never uniformly across a face.
+ *
+ * An optional alpenglow tint layers on top, the same way real last-light does:
+ * only the crest band down to `litFraction` catches it, tapering to zero at
+ * that line, scaled by `strength` (core/optics.ts's direct+indirect combined).
+ * This was previously computed by optics.ts and never actually painted
+ * anywhere — layers/Mountains.tsx never consumed it — so this is the first
+ * renderer to use it, not a port of an existing SVG effect.
  */
 export function heightfieldColors(
   rowT: Float32Array,
-  opts: { rock: RGB; snow: RGB; snowCoverage: number },
+  opts: {
+    rock: RGB
+    snow: RGB
+    snowCoverage: number
+    alpenglow?: { color: RGB; strength: number; litFraction: number }
+  },
 ): Float32Array {
   const out = new Float32Array(rowT.length * 3)
+  const glow = opts.alpenglow
   for (let i = 0; i < rowT.length; i++) {
     const t = rowT[i]
     const snowBand = Math.max(0, Math.min(1, (0.4 - t) / 0.4)) * opts.snowCoverage
-    out[i * 3] = opts.rock.r + (opts.snow.r - opts.rock.r) * snowBand
-    out[i * 3 + 1] = opts.rock.g + (opts.snow.g - opts.rock.g) * snowBand
-    out[i * 3 + 2] = opts.rock.b + (opts.snow.b - opts.rock.b) * snowBand
+    let r = opts.rock.r + (opts.snow.r - opts.rock.r) * snowBand
+    let g = opts.rock.g + (opts.snow.g - opts.rock.g) * snowBand
+    let b = opts.rock.b + (opts.snow.b - opts.rock.b) * snowBand
+    if (glow && glow.litFraction > 0) {
+      const glowBand = Math.max(0, Math.min(1, (glow.litFraction - t) / glow.litFraction)) * glow.strength
+      r += (glow.color.r - r) * glowBand
+      g += (glow.color.g - g) * glowBand
+      b += (glow.color.b - b) * glowBand
+    }
+    out[i * 3] = r
+    out[i * 3 + 1] = g
+    out[i * 3 + 2] = b
   }
   return out
 }

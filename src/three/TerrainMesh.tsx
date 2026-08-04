@@ -1,9 +1,10 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { clamp, type ScenePalette } from '../core/palette'
+import type { AlpenglowState } from '../core/optics'
 import { FAR_RANGE_PATH, FOOTHILLS_PATH, LAKE_Y, MID_RANGE_PATH } from '../layers/geometry'
 import { hexToRgb, ridgeVertices } from '../webgl/terrainProfile'
-import { buildHeightfieldGrid, heightfieldColors } from './terrainGeometry'
+import { buildHeightfieldGrid, heightfieldColors, type RGB } from './terrainGeometry'
 
 interface RangeOptions {
   columns: number
@@ -11,6 +12,34 @@ interface RangeOptions {
   baseZ: number
   reliefAmplitude: number
   seed: number
+}
+
+interface AlpenglowTint {
+  color: RGB
+  strength: number
+  litFraction: number
+}
+
+/**
+ * Turns core/optics.ts's AlpenglowState into the crest-tint band TerrainMesh
+ * paints. Exported and kept pure (no GL) so this specific piece of math is
+ * unit-testable without a real Three.js context — see TerrainMesh.test.ts.
+ *
+ * optics.ts's litFraction only tracks the DIRECT phase's shrinking sunlit
+ * patch (1 = light reaches the base, 0 = gone even at the tip) — it drops to
+ * 0 the moment the sun clears the horizon, which is exactly when the
+ * INDIRECT phase (real alpenglow: sun already down, peaks still lit pink by
+ * backscatter) is at its strongest. Using litFraction alone would zero out
+ * the crest band right when it should be brightest, so once indirect is
+ * meaningfully present it gets its own fixed summit-only band instead.
+ */
+export function computeAlpenglowTint(alpenglow: AlpenglowState | undefined): AlpenglowTint | undefined {
+  if (!alpenglow) return undefined
+  return {
+    color: hexToRgb(alpenglow.color),
+    strength: clamp(alpenglow.direct + alpenglow.indirect, 0, 1),
+    litFraction: Math.max(alpenglow.litFraction, alpenglow.indirect > 0.02 ? 0.3 : 0),
+  }
 }
 
 /**
@@ -25,6 +54,7 @@ function useRangeGeometry(
   rockHex: string,
   snowHex: string,
   snowCoverage: number,
+  alpenglow?: AlpenglowTint,
 ): THREE.BufferGeometry {
   const geometry = useMemo(() => {
     const ridge = ridgeVertices(ridgePath, LAKE_Y)
@@ -41,6 +71,7 @@ function useRangeGeometry(
       rock: hexToRgb(rockHex),
       snow: hexToRgb(snowHex),
       snowCoverage,
+      alpenglow,
     })
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(grid.positions, 3))
@@ -49,7 +80,22 @@ function useRangeGeometry(
     geo.computeVertexNormals()
     return geo
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ridgePath, opts.columns, opts.rows, opts.baseZ, opts.reliefAmplitude, opts.seed, rockHex, snowHex, snowCoverage])
+  }, [
+    ridgePath,
+    opts.columns,
+    opts.rows,
+    opts.baseZ,
+    opts.reliefAmplitude,
+    opts.seed,
+    rockHex,
+    snowHex,
+    snowCoverage,
+    alpenglow?.color.r,
+    alpenglow?.color.g,
+    alpenglow?.color.b,
+    alpenglow?.strength,
+    alpenglow?.litFraction,
+  ])
 
   useEffect(() => () => geometry.dispose(), [geometry])
 
@@ -65,14 +111,26 @@ function useRangeGeometry(
 export function TerrainMesh({
   palette,
   snowLineFrac = 0.3,
+  alpenglow,
 }: {
   palette: ScenePalette
   snowLineFrac?: number
+  /**
+   * core/optics.ts's direct/indirect last-light state. Optional: never
+   * rendered by any layer before this (layers/Mountains.tsx never consumed
+   * it either), so a caller that doesn't pass it just gets the pre-existing
+   * rock/snow shading.
+   */
+  alpenglow?: AlpenglowState
 }) {
   const snowCoverage = clamp(1 - snowLineFrac, 0, 1)
   // An unusually cold snow line dusts the mid range too, just lighter than
   // the far range's full field — mirrors Mountains.tsx's `midDusting` term.
   const midDusting = clamp((0.22 - snowLineFrac) / 0.22, 0, 1) * 0.6
+
+  // Only the highest (far) and mid ranges catch last light — real alpenglow
+  // lands on summits, not the low foothills right at the shoreline.
+  const glowTint = computeAlpenglowTint(alpenglow)
 
   const farGeo = useRangeGeometry(
     FAR_RANGE_PATH,
@@ -80,6 +138,7 @@ export function TerrainMesh({
     palette.ramp[0],
     palette.ramp[1],
     snowCoverage,
+    glowTint,
   )
   const midGeo = useRangeGeometry(
     MID_RANGE_PATH,
@@ -87,6 +146,7 @@ export function TerrainMesh({
     palette.ramp[2],
     palette.ramp[1],
     midDusting,
+    glowTint,
   )
   const foothillGeo = useRangeGeometry(
     FOOTHILLS_PATH,

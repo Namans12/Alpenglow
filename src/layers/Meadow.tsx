@@ -5,6 +5,26 @@ import { bankY, MEADOW_PATH } from './geometry'
 
 const rng = mulberry32(424)
 
+// Every tuft used to draw the identical 3-blade shape just repositioned —
+// a real patch of grass has blades of different heights, curvature and even
+// count. Building each tuft's own 3-5 blades from the same seeded stream
+// gives every one a distinct silhouette instead of one stamp reused.
+function buildBlades(count: number): string[] {
+  const paths: string[] = []
+  for (let i = 0; i < count; i++) {
+    const base = (rng() - 0.5) * 3
+    const height = 14 + rng() * 16
+    const curveX = base + (rng() - 0.5) * 8
+    const curveY = -height * (0.5 + rng() * 0.15)
+    const tipX = base + (rng() - 0.5) * 10
+    const tipY = -height
+    paths.push(
+      `M${base.toFixed(1)} 0 Q ${curveX.toFixed(1)} ${curveY.toFixed(1)} ${tipX.toFixed(1)} ${tipY.toFixed(1)}`,
+    )
+  }
+  return paths
+}
+
 // Grass clusters: detail gathers in bands rather than spreading evenly,
 // leaving calm stretches that let the cabin and water breathe.
 const TUFT_CLUSTERS = [120, 260, 460, 720, 940, 1200, 1380, 1520]
@@ -17,6 +37,7 @@ const TUFTS = TUFT_CLUSTERS.flatMap((cx) =>
       s: 0.85 + rng() * 0.7,
       delay: rng() * 3,
       gust: rng() < 0.4,
+      blades: buildBlades(3 + Math.floor(rng() * 3)),
     }
   }),
 ).filter((t) => t.y < 896)
@@ -34,6 +55,10 @@ const FLOWERS = TUFT_CLUSTERS.slice(0, 5).flatMap((cx) =>
       // rotating the cluster a random amount is what stops a whole patch of
       // flowers from looking like one stamp reused at different positions.
       rot: rng() * 90,
+      // A second species (narrow star-shaped petals, like a wild aster)
+      // alongside the original round four-petal bloom — one shape repeated
+      // at every position is what reads as "planted," not wild growth.
+      species: rng() < 0.5 ? ('round' as const) : ('star' as const),
     }
   }),
 ).filter((f) => f.y < 890)
@@ -62,6 +87,7 @@ export function Meadow({
   wind,
   snowCover = 0,
   renderGround = true,
+  renderVegetation = true,
 }: {
   palette: ScenePalette
   wind: number
@@ -71,12 +97,17 @@ export function Meadow({
    * false when the 3D scene (src/three/GroundMesh.tsx + ShoreProps.tsx) owns
    * the ground fill, dock, and rocks — a flat single-fill polygon with a
    * smooth curve boundary was the worst mismatch found auditing this scene
-   * against the real WebGL water and real terrain relief. The swaying
-   * grass/flowers/snow patches and foreground pine-bough framing stay: at
-   * this detail level they read fine as an SVG overlay and aren't part of
-   * what looked bad.
+   * against the real WebGL water and real terrain relief.
    */
   renderGround?: boolean
+  /**
+   * false when the 3D scene (src/three/VegetationInstances.tsx) owns the
+   * grass blades and flowers as real instanced geometry sitting on the
+   * tilted ground mesh. Snow patches and the foreground pine-bough framing
+   * still render as an SVG overlay either way — they read fine at this
+   * detail level regardless of what the ground beneath them is made of.
+   */
+  renderVegetation?: boolean
 }) {
   const snow = clamp(snowCover, 0, 1)
   const grassBase = lerpHex(palette.ramp[4], '#ffffff', 0.16)
@@ -172,20 +203,22 @@ export function Meadow({
       )}
 
       {/* clustered swaying grass */}
-      <g stroke="url(#rtl-grass-grad)" strokeWidth="2.4" strokeLinecap="round" fill="none">
-        {TUFTS.map((t, i) => (
-          <g key={i} transform={`translate(${t.x} ${t.y}) scale(${t.s})`}>
-            <g
-              className={t.gust ? 'rtl-sway rtl-gust' : 'rtl-sway'}
-              style={{ animationDuration: `${swayDuration}s`, animationDelay: `-${t.delay}s` }}
-            >
-              <path d="M0 0 Q -4 -12 -2 -22" />
-              <path d="M1 0 Q 2 -14 6 -20" />
-              <path d="M-1 0 Q -1 -16 1 -26" />
+      {renderVegetation && (
+        <g stroke="url(#rtl-grass-grad)" strokeWidth="2.4" strokeLinecap="round" fill="none">
+          {TUFTS.map((t, i) => (
+            <g key={i} transform={`translate(${t.x} ${t.y}) scale(${t.s})`}>
+              <g
+                className={t.gust ? 'rtl-sway rtl-gust' : 'rtl-sway'}
+                style={{ animationDuration: `${swayDuration}s`, animationDelay: `-${t.delay}s` }}
+              >
+                {t.blades.map((d, bi) => (
+                  <path key={bi} d={d} />
+                ))}
+              </g>
             </g>
-          </g>
-        ))}
-      </g>
+          ))}
+        </g>
+      )}
 
       {/* ground snow patches, pooling around the grass clusters */}
       {snow > 0.12 && (
@@ -197,7 +230,7 @@ export function Meadow({
       )}
 
       {/* wildflowers — buried once the snow settles in */}
-      {snow < 0.55 && (
+      {renderVegetation && snow < 0.55 && (
         <g opacity={1 - clamp(snow / 0.55, 0, 1)}>
           {FLOWERS.map((f, i) => (
             <g key={i} transform={`translate(${f.x} ${f.y})`}>
@@ -206,24 +239,47 @@ export function Meadow({
                 style={{ animationDuration: `${swayDuration + 0.6}s`, animationDelay: `-${f.delay}s` }}
               >
                 <line x1="0" y1="0" x2="0" y2="-14" stroke={grass} strokeWidth="1.5" />
-                {/* a small four-petal cluster reads as a bloom rather than a
-                    single dot on a stick. Rotated per-flower (f.rot) so a
-                    whole patch doesn't look like one stamp reused at
-                    different positions, and each petal carries a tiny
-                    highlight instead of a flat fill. */}
-                <g transform={`rotate(${f.rot.toFixed(0)} 0 -16)`}>
-                  {[0, 1, 2, 3].map((p) => {
-                    const px = Math.cos((p / 4) * Math.PI * 2) * 2.4
-                    const py = -16 + Math.sin((p / 4) * Math.PI * 2) * 2.4
-                    return (
-                      <g key={p}>
-                        <circle cx={px} cy={py} r="2.1" fill={shadeHex(f.color, 0.3 + 0.7 * palette.lightIntensity)} />
-                        <circle cx={px - 0.6} cy={py - 0.6} r="0.8" fill="#ffffff" opacity="0.45" />
-                      </g>
-                    )
-                  })}
-                  <circle cx="0" cy="-16" r="1.6" fill={shadeHex('#f0d879', 0.4 + 0.6 * palette.lightIntensity)} />
-                </g>
+                {/* Two species — a round four-petal bloom and a narrow
+                    star-petaled one — rather than one shape stamped at every
+                    position, which read as planted rather than wild growth.
+                    Rotated per-flower (f.rot) for further variety, and each
+                    round petal carries a tiny highlight instead of a flat
+                    fill. */}
+                {f.species === 'round' ? (
+                  <g transform={`rotate(${f.rot.toFixed(0)} 0 -16)`}>
+                    {[0, 1, 2, 3].map((p) => {
+                      const px = Math.cos((p / 4) * Math.PI * 2) * 2.4
+                      const py = -16 + Math.sin((p / 4) * Math.PI * 2) * 2.4
+                      return (
+                        <g key={p}>
+                          <circle cx={px} cy={py} r="2.1" fill={shadeHex(f.color, 0.3 + 0.7 * palette.lightIntensity)} />
+                          <circle cx={px - 0.6} cy={py - 0.6} r="0.8" fill="#ffffff" opacity="0.45" />
+                        </g>
+                      )
+                    })}
+                    <circle cx="0" cy="-16" r="1.6" fill={shadeHex('#f0d879', 0.4 + 0.6 * palette.lightIntensity)} />
+                  </g>
+                ) : (
+                  <g transform={`rotate(${f.rot.toFixed(0)} 0 -16)`}>
+                    {[0, 1, 2, 3, 4].map((p) => {
+                      const angle = (p / 5) * Math.PI * 2
+                      const cos = Math.cos(angle)
+                      const sin = Math.sin(angle)
+                      const tipX = cos * 4.2
+                      const tipY = -16 + sin * 4.2
+                      const perpX = -sin * 0.8
+                      const perpY = cos * 0.8
+                      return (
+                        <polygon
+                          key={p}
+                          points={`0,-16 ${perpX.toFixed(1)},${(-16 + perpY).toFixed(1)} ${tipX.toFixed(1)},${tipY.toFixed(1)} ${(-perpX).toFixed(1)},${(-16 - perpY).toFixed(1)}`}
+                          fill={shadeHex(f.color, 0.3 + 0.7 * palette.lightIntensity)}
+                        />
+                      )
+                    })}
+                    <circle cx="0" cy="-16" r="1.3" fill={shadeHex('#f0d879', 0.4 + 0.6 * palette.lightIntensity)} />
+                  </g>
+                )}
               </g>
             </g>
           ))}

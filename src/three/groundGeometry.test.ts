@@ -56,6 +56,24 @@ describe('buildGroundGrid', () => {
     const opts = { shoreY: flatShore, bottomY: 900, columns: 10, rows: 4, farZ: 100, nearZ: 300, reliefAmplitude: 20, seed: 42 }
     expect(buildGroundGrid(opts)).toEqual(buildGroundGrid(opts))
   })
+
+  it('produces a UV per vertex, zero at the shoreline row', () => {
+    const grid = buildGroundGrid({
+      shoreY: flatShore,
+      bottomY: 900,
+      columns: 6,
+      rows: 5,
+      farZ: 120,
+      nearZ: 250,
+      reliefAmplitude: 10,
+      seed: 3,
+    })
+    expect(grid.uvs.length).toBe(6 * 5 * 2)
+    for (let c = 0; c < grid.columns; c++) {
+      const shoreIndex = c * grid.rows
+      expect(grid.uvs[shoreIndex * 2 + 1]).toBeCloseTo(0, 5)
+    }
+  })
 })
 
 describe('groundColors', () => {

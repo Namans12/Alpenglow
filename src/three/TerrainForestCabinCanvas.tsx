@@ -2,16 +2,24 @@ import { Canvas, useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
 import type { OrthographicCamera } from 'three'
 import type { ScenePalette } from '../core/palette'
+import type { OpticsState } from '../core/optics'
 import type { CloudMix, LightingState } from '../core/scene'
+import type { WeatherState } from '../core/weather'
 import { CabinMesh } from './CabinMesh'
 import { CloudBillboards } from './CloudBillboards'
 import { CANVAS_H, CANVAS_W } from './coords'
+import { FogBanks } from './FogBanks'
 import { ForestInstances } from './ForestInstances'
+import { GodrayShafts } from './GodrayShafts'
 import { GroundMesh } from './GroundMesh'
 import { MoonMesh } from './MoonMesh'
+import { PrecipitationInstances } from './PrecipitationInstances'
+import { RainbowArc } from './RainbowArc'
 import { SceneLighting } from './SceneLighting'
 import { DockMesh, RockMeshes } from './ShoreProps'
 import { TerrainMesh } from './TerrainMesh'
+import { TwilightSky } from './TwilightSky'
+import { VegetationInstances } from './VegetationInstances'
 
 const CAMERA_Z = 1200
 
@@ -84,6 +92,7 @@ export interface TerrainForestCabinCanvasProps {
   windowsLit: boolean
   sunElevationDeg: number
   sunX: number
+  sunY: number
   sunVisible: boolean
   moonElevationDeg: number
   moonX: number
@@ -92,16 +101,19 @@ export interface TerrainForestCabinCanvasProps {
   moonIllumination: number
   moonPhase: number
   clouds: CloudMix
+  weather: WeatherState
+  fogAmount: number
+  optics: OpticsState
 }
 
 /**
- * The 3D replacement for Mountains + Forest + Cabin + Clouds + Moon + the
- * ground/shore portion of Meadow (dock, rocks, grass): a single orthographic
- * scene sized to exactly overlay the 1600×900 composition (see coords.ts),
- * sitting between the WebGL sky/water canvas (below) and the SVG stack
- * (above, which still owns sun flare art, weather particles, and the
- * meadow's swaying grass/flowers for now). Putting clouds and the moon in the
- * SAME depth-tested scene as the terrain is what lets the moon genuinely sit
+ * The 3D replacement for Mountains + Forest + Cabin + Clouds + Moon + Meadow
+ * (ground, dock, rocks, grass, flowers): a single orthographic scene sized
+ * to exactly overlay the 1600×900 composition (see coords.ts), sitting
+ * between the WebGL sky/water canvas (below) and the SVG stack (above,
+ * which still owns sun flare art and weather particles for now). Putting
+ * clouds and the moon in the SAME depth-tested scene as the terrain is what
+ * lets the moon genuinely sit
  * behind a passing cloud or dip behind a mountain ridge — real GPU
  * depth-sorting, not a fixed SVG paint order. `gl={{ alpha: true }}` keeps
  * everywhere this scene doesn't draw geometry transparent, so the sky/water
@@ -129,9 +141,22 @@ export function TerrainForestCabinCanvas(props: TerrainForestCabinCanvasProps) {
           moonIllumination={props.moonIllumination}
           lightIntensity={props.palette.lightIntensity}
           ambientHex={props.palette.ambient}
+          groundHex={props.palette.ramp[4]}
           night={props.lighting.night}
         />
-        <TerrainMesh palette={props.palette} snowLineFrac={props.snowLineFrac} />
+        <TwilightSky optics={props.optics} />
+        <RainbowArc rainbow={props.optics.rainbow} />
+        <GodrayShafts
+          optics={props.optics}
+          palette={props.palette}
+          sunX={props.sunX}
+          sunY={props.sunY}
+        />
+        <TerrainMesh
+          palette={props.palette}
+          snowLineFrac={props.snowLineFrac}
+          alpenglow={props.optics.alpenglow}
+        />
         <ForestInstances
           palette={props.palette}
           lighting={props.lighting}
@@ -141,6 +166,7 @@ export function TerrainForestCabinCanvas(props: TerrainForestCabinCanvasProps) {
         <GroundMesh palette={props.palette} snowCover={props.snowCover} />
         <DockMesh palette={props.palette} />
         <RockMeshes palette={props.palette} />
+        <VegetationInstances palette={props.palette} />
         <MoonMesh
           x={props.moonX}
           y={props.moonY}
@@ -149,6 +175,8 @@ export function TerrainForestCabinCanvas(props: TerrainForestCabinCanvasProps) {
           visible={props.moonVisible}
         />
         <CloudBillboards clouds={props.clouds} palette={props.palette} />
+        <FogBanks amount={props.fogAmount} palette={props.palette} />
+        <PrecipitationInstances weather={props.weather} />
       </Canvas>
     </div>
   )

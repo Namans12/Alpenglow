@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
+import { ChimneySmoke } from './ChimneySmoke'
 import { toWorld } from './coords'
 
 const DEG2RAD = Math.PI / 180
@@ -44,13 +45,20 @@ function buildHipRoofGeometry(width: number, depth: number, rise: number, overha
     [-overhang, 0, depth + overhang],
   ]
   const positions: number[] = []
+  const uvs: number[] = []
+  // A cheap top-down planar projection (u = x/width, v = z/depth), not a
+  // true per-slope unwrap — the slanted faces get some stretch, but it's
+  // enough to carry a shingle-course texture without a visible seam at the
+  // hips, which is all a texture this subtle needs.
   for (let i = 0; i < 4; i++) {
     const a = corners[i]
     const b = corners[(i + 1) % 4]
     positions.push(...a, ...b, ...apex)
+    uvs.push(a[0] / width, a[2] / depth, b[0] / width, b[2] / depth, apex[0] / width, apex[2] / depth)
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.computeVertexNormals()
   return geo
 }
@@ -104,6 +112,58 @@ function useLogWallTexture(): THREE.Texture {
 }
 
 /**
+ * Same neutral-multiply trick as the wall texture, for the roof: staggered
+ * shingle courses (each row offset from the one above, the way real shingles
+ * break their seams) instead of one flat painted color — the roof was the
+ * last big surface in the cabin still reading as a solid plastic slab.
+ */
+function useShingleTexture(): THREE.Texture {
+  const texture = useMemo(() => {
+    const size = 64
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, size, size)
+    const rand = mulberry32(3117)
+    const rows = 6
+    const rowH = size / rows
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)'
+    ctx.lineWidth = 2
+    for (let r = 0; r <= rows; r++) {
+      const y = r * rowH
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(size, y)
+      ctx.stroke()
+    }
+    // Vertical shingle-tab seams, staggered every other course so they don't
+    // line up into a grid — real coursing always breaks joints like this.
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)'
+    ctx.lineWidth = 1
+    for (let r = 0; r < rows; r++) {
+      const y0 = r * rowH
+      const offset = (r % 2) * 5
+      for (let x = offset; x < size + 10; x += 10) {
+        ctx.beginPath()
+        ctx.moveTo(x, y0)
+        ctx.lineTo(x + (rand() - 0.5) * 2, y0 + rowH)
+        ctx.stroke()
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.repeat.set(5, 4)
+    tex.needsUpdate = true
+    return tex
+  }, [])
+  useEffect(() => () => texture.dispose(), [texture])
+  return texture
+}
+
+/**
  * The 3D replacement for layers/House.tsx's Cabin: real wall/roof/chimney
  * geometry lit by the scene's actual directional lights, and physically
  * modeled glass windows whose specular highlight genuinely tracks the
@@ -133,6 +193,7 @@ export function CabinMesh({
   )
   useEffect(() => () => roofGeo.dispose(), [roofGeo])
   const wallTexture = useLogWallTexture()
+  const roofTexture = useShingleTexture()
 
   // z=170: closer to the camera than every forest row (the nearest, NEAR_ROW,
   // sits at 110 — see ForestInstances.tsx) so the cabin — the frontmost prop
@@ -153,7 +214,7 @@ export function CabinMesh({
 
       {/* hip roof */}
       <mesh position={[0, WALL_H, 0]} geometry={roofGeo} castShadow receiveShadow>
-        <meshStandardMaterial color={roofColor} roughness={0.65} side={THREE.DoubleSide} />
+        <meshStandardMaterial color={roofColor} map={roofTexture} roughness={0.65} side={THREE.DoubleSide} />
       </mesh>
       {snow > 0.15 && (
         <mesh position={[0, WALL_H + 1.5, 0]} geometry={roofGeo} scale={0.55}>
@@ -172,6 +233,14 @@ export function CabinMesh({
         <boxGeometry args={[18, 60, 18]} />
         <meshStandardMaterial color={stoneColor} roughness={0.9} />
       </mesh>
+      {/* smoke, rising from the chimney's open top (center Y + half its 60
+          height) — nested in this same rotated/anchored group so it inherits
+          the cabin's position and yaw for free, exactly like every other
+          part above. */}
+      <ChimneySmoke
+        origin={[WIDTH * 0.68, WALL_H + ROOF_RISE * 0.55 + 24 + 30, DEPTH * 0.35]}
+        visible={windowsLit}
+      />
 
       {/* front windows, embedded just proud of the front wall face (z = DEPTH) */}
       {[38, 96].map((wx) => (

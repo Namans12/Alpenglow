@@ -81,4 +81,47 @@ describe('heightfieldColors', () => {
     expect(crestR).toBeCloseTo(snow.r, 5)
     expect(baseR).toBeCloseTo(rock.r, 5)
   })
+
+  it('with no alpenglow option, colors are unaffected', () => {
+    const rowT = new Float32Array([0, 0.5, 1])
+    const withOpt = heightfieldColors(rowT, { rock, snow, snowCoverage: 0.3 })
+    const without = heightfieldColors(rowT, { rock, snow, snowCoverage: 0.3, alpenglow: undefined })
+    expect(withOpt).toEqual(without)
+  })
+
+  it('alpenglow tints only the crest band down to litFraction, tapering to zero there', () => {
+    const glowColor = { r: 1, g: 0.5, b: 0.3 }
+    const rowT = new Float32Array([0, 0.3, 0.6, 1])
+    const colors = heightfieldColors(rowT, {
+      rock,
+      snow,
+      snowCoverage: 0,
+      alpenglow: { color: glowColor, strength: 1, litFraction: 0.6 },
+    })
+    // rowT=0 (crest): full glow band → color pulled all the way to glowColor.
+    expect(colors[0]).toBeCloseTo(glowColor.r, 5)
+    // rowT=0.6 (exactly at litFraction): band is zero → still plain rock.
+    expect(colors[2 * 3]).toBeCloseTo(rock.r, 5)
+    // rowT=1 (well past litFraction): untouched rock.
+    expect(colors[3 * 3]).toBeCloseTo(rock.r, 5)
+  })
+
+  it('alpenglow strength scales the tint linearly', () => {
+    const glowColor = { r: 1, g: 0, b: 0 }
+    const rowT = new Float32Array([0])
+    const half = heightfieldColors(rowT, {
+      rock,
+      snow,
+      snowCoverage: 0,
+      alpenglow: { color: glowColor, strength: 0.5, litFraction: 1 },
+    })
+    const full = heightfieldColors(rowT, {
+      rock,
+      snow,
+      snowCoverage: 0,
+      alpenglow: { color: glowColor, strength: 1, litFraction: 1 },
+    })
+    expect(full[0]).toBeGreaterThan(half[0])
+    expect(full[0]).toBeCloseTo(glowColor.r, 5)
+  })
 })

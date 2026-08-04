@@ -96,6 +96,42 @@ export interface CabinPatch {
   glow: number
 }
 
+export interface ForestTree {
+  /** Trunk base, screen space (y-down) — matches TreeInstance from
+   *  layers/treeShapes.ts. */
+  x: number
+  y: number
+  height: number
+  halfWidth: number
+  snag: boolean
+}
+
+/**
+ * The nearest thing to the shoreline that isn't the cabin: at any column a
+ * tree canopy covers, its own reflection is what the water directly shows
+ * there, regardless of whether a farther mountain silhouette happens to
+ * reach higher on screen — the same reasoning CabinPatch already applies,
+ * just for the whole scattered treeline instead of one rectangle. Columns
+ * with no canopy return null, leaving the mountain-layer boundary computed
+ * above untouched so real gaps between stands still show the ridge behind
+ * them, instead of a solid green wall with no breaks.
+ */
+export function forestCanopyTopAt(trees: ForestTree[], x: number): number | null {
+  let top: number | null = null
+  for (const t of trees) {
+    if (t.snag) continue
+    if (x < t.x - t.halfWidth || x > t.x + t.halfWidth) continue
+    const canopyTop = t.y - t.height
+    if (top === null || canopyTop < top) top = canopyTop
+  }
+  return top
+}
+
+export interface ForestPatch {
+  trees: ForestTree[]
+  color: RGB
+}
+
 export interface TerrainProfileSample {
   /** 0..1 across the canvas width. */
   u: number
@@ -113,9 +149,16 @@ export interface TerrainProfileSample {
  */
 export function buildTerrainProfile(
   layers: TerrainLayer[],
-  opts: { canvasWidth: number; canvasHeight: number; lakeY: number; samples: number; cabin?: CabinPatch },
+  opts: {
+    canvasWidth: number
+    canvasHeight: number
+    lakeY: number
+    samples: number
+    cabin?: CabinPatch
+    forest?: ForestPatch
+  },
 ): TerrainProfileSample[] {
-  const { canvasWidth, canvasHeight, lakeY, samples, cabin } = opts
+  const { canvasWidth, canvasHeight, lakeY, samples, cabin, forest } = opts
   const out: TerrainProfileSample[] = []
 
   for (let i = 0; i < samples; i++) {
@@ -131,6 +174,14 @@ export function buildTerrainProfile(
       if (y <= ridgeY) {
         ridgeY = y
         color = layer.color
+      }
+    }
+
+    if (forest) {
+      const canopyTop = forestCanopyTopAt(forest.trees, x)
+      if (canopyTop !== null) {
+        ridgeY = canopyTop
+        color = forest.color
       }
     }
 

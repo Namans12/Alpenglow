@@ -10,7 +10,7 @@
 // instead of one flat fill, exactly like terrainGeometry.ts did for the
 // mountains. Kept GL-free and pure so it's unit-testable the same way.
 
-import { mulberry32 } from '../core/prng'
+import { fbm1D } from './noise'
 import { toWorld } from './coords'
 
 export interface GroundParams {
@@ -34,36 +34,46 @@ export interface GroundGrid {
   indices: Uint32Array
   /** Per-vertex 0 (at the shoreline) .. 1 (at the near edge of frame). */
   rowT: Float32Array
+  /** Physical-scale UVs (not 0..1 parametric) — see buildGroundGrid. */
+  uvs: Float32Array
   columns: number
   rows: number
 }
+
+// Tile size in screen-space px a bump texture repeats at — physical, not
+// parametric (0..1 across the whole mesh), so the texture reads as a
+// consistent grass-blade scale regardless of how many columns/rows the mesh
+// happens to have.
+const UV_TILE = 70
 
 export function buildGroundGrid(params: GroundParams): GroundGrid {
   const { shoreY, bottomY, columns, rows, farZ, nearZ, reliefAmplitude, seed } = params
   const positions = new Float32Array(columns * rows * 3)
   const rowT = new Float32Array(columns * rows)
-  const rand = mulberry32(seed)
-  const colJitter = Array.from({ length: columns }, () => rand())
+  const uvs = new Float32Array(columns * rows * 2)
 
   let p = 0
   for (let c = 0; c < columns; c++) {
     const x = (c / Math.max(1, columns - 1)) * 1600
     const sy = shoreY(x)
-    const jitter = colJitter[c]
     for (let r = 0; r < rows; r++) {
       const t = r / Math.max(1, rows - 1)
       const y = sy + t * (bottomY - sy)
       const baseZ = farZ + (nearZ - farZ) * t
       // No relief right at the shoreline seam (keeps the grass/water edge
-      // clean); texture grows toward the viewer.
-      const noise =
-        Math.sin(x * 0.018 + jitter * 6.283) * 0.6 + Math.sin(x * 0.05 + jitter * 3.14) * 0.4
+      // clean); texture grows toward the viewer. Same fbm swap as
+      // terrainGeometry.ts's ridges — two summed sines repeated identically
+      // across the width; layered noise doesn't.
+      const raw = fbm1D(seed, x * 0.02 + t * 2.5, 4)
+      const noise = Math.sign(raw) * Math.pow(Math.abs(raw), 0.6) * 1.4
       const z = baseZ + reliefAmplitude * t * noise
       const [wx, wy, wz] = toWorld(x, y, z)
       positions[p * 3] = wx
       positions[p * 3 + 1] = wy
       positions[p * 3 + 2] = wz
       rowT[p] = t
+      uvs[p * 2] = x / UV_TILE
+      uvs[p * 2 + 1] = (y - sy) / UV_TILE
       p++
     }
   }
@@ -79,7 +89,7 @@ export function buildGroundGrid(params: GroundParams): GroundGrid {
     }
   }
 
-  return { positions, indices: Uint32Array.from(indices), rowT, columns, rows }
+  return { positions, indices: Uint32Array.from(indices), rowT, uvs, columns, rows }
 }
 
 export interface RGB {

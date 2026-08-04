@@ -8,9 +8,11 @@ import {
   packTerrainProfile,
   ridgeVertices,
   type CabinPatch,
+  type ForestPatch,
 } from './terrainProfile'
 import { FAR_RANGE_PATH, FOOTHILLS_PATH, LAKE_Y, MID_RANGE_PATH } from '../layers/geometry'
-import type { ScenePalette } from '../core/palette'
+import { BACK_ROW, MID_ROW, NEAR_ROW } from '../layers/Forest'
+import { lerpHex, type ScenePalette } from '../core/palette'
 
 export const CANVAS_W = 1600
 export const CANVAS_H = 900
@@ -72,13 +74,24 @@ export function buildSceneUniforms(params: {
     glow: windowsLit ? 1 : 0,
   }
 
+  // The near-shore treeline sits closer to the water than any mountain range
+  // — its own reflection is what the lake directly shows at those columns,
+  // not whatever peak happens to reach higher on screen (see
+  // terrainProfile.ts's forestCanopyTopAt). Without this the water reflected
+  // a mountain-only silhouette with no trace of the forest actually standing
+  // at its edge.
+  const forest: ForestPatch = {
+    trees: [...BACK_ROW, ...MID_ROW, ...NEAR_ROW],
+    color: hexToRgb(lerpHex(palette.ramp[3], '#0a1208', 0.15)),
+  }
+
   const profile = buildTerrainProfile(
     [
       { vertices: ridgeVertices(FAR_RANGE_PATH, LAKE_Y), color: hexToRgb(palette.ramp[0]) },
       { vertices: ridgeVertices(MID_RANGE_PATH, LAKE_Y), color: hexToRgb(palette.ramp[2]) },
       { vertices: ridgeVertices(FOOTHILLS_PATH, LAKE_Y), color: hexToRgb(palette.ramp[3]) },
     ],
-    { canvasWidth: CANVAS_W, canvasHeight: CANVAS_H, lakeY: LAKE_Y, samples: PROFILE_SAMPLES, cabin },
+    { canvasWidth: CANVAS_W, canvasHeight: CANVAS_H, lakeY: LAKE_Y, samples: PROFILE_SAMPLES, cabin, forest },
   )
 
   return {

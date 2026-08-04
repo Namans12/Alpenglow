@@ -1,9 +1,21 @@
-import { useEffect, useMemo } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { lerpHex, type ScenePalette } from '../core/palette'
 import type { CloudMix } from '../core/scene'
+import { cloudDriftX } from './cloudDrift'
 import { buildCirrusField, buildCumulusField, buildStratusField, type CloudPuff } from './cloudPlacement'
 import { toWorld } from './coords'
+
+// Same guard PrecipitationInstances.tsx uses — this scene had no
+// continuously-animated content in this component until cloud drift, so it
+// never needed to check this before.
+function usePrefersReducedMotion(): boolean {
+  const [reduced] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  )
+  return reduced
+}
 
 /**
  * A soft radial-alpha disc, generated once and shared by every puff — this
@@ -33,9 +45,25 @@ function useSoftDiscTexture(): THREE.Texture {
 }
 
 function Puff({ puff, texture, tint }: { puff: CloudPuff; texture: THREE.Texture; tint: string }) {
+  const ref = useRef<THREE.Mesh>(null)
+  const reducedMotion = usePrefersReducedMotion()
   const [wx, wy, wz] = toWorld(puff.x, puff.y, puff.z)
+
+  // A cloud deck that never moves once placed reads as a photograph, not
+  // weather — real clouds drift, and different altitudes drift at different
+  // rates (see cloudDrift.ts). Purely a screen-space X nudge each frame;
+  // world Y/Z stay fixed since this scene has no wind-driven vertical motion
+  // to model.
+  useFrame((state) => {
+    const mesh = ref.current
+    if (!mesh || reducedMotion) return
+    const drift = cloudDriftX(puff, state.clock.getElapsedTime())
+    const [dwx] = toWorld(puff.x + drift, puff.y, puff.z)
+    mesh.position.x = dwx
+  })
+
   return (
-    <mesh position={[wx, wy, wz]}>
+    <mesh ref={ref} position={[wx, wy, wz]}>
       <planeGeometry args={[puff.scale, puff.scale]} />
       {/* depthWrite=false: these are soft, overlapping, translucent billboards
           — they should blend over whatever's behind them, not carve a hard

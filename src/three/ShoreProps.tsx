@@ -1,4 +1,7 @@
+import { useEffect, useMemo } from 'react'
+import * as THREE from 'three'
 import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
 import { toWorld } from './coords'
 
@@ -29,6 +32,57 @@ function groundZAt(x: number, y: number): number {
 }
 
 /**
+ * Same neutral-multiply trick CabinMesh.tsx uses for its walls/roof: plank
+ * seams running across the deck's width, so the dock reads as individual
+ * boards instead of one solid slab.
+ */
+function usePlankTexture(): THREE.Texture {
+  const texture = useMemo(() => {
+    const size = 64
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, size, size)
+    const rand = mulberry32(7331)
+    // Plank seams run ACROSS the deck (perpendicular to its length), unlike
+    // the cabin's horizontal log courses — repeated along wrapS.
+    const planks = 5
+    const plankW = size / planks
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)'
+    ctx.lineWidth = 2
+    for (let i = 0; i <= planks; i++) {
+      const x = i * plankW
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, size)
+      ctx.stroke()
+    }
+    // Faint wood-grain streaks along each plank's length.
+    ctx.strokeStyle = 'rgba(0,0,0,0.12)'
+    ctx.lineWidth = 1
+    for (let i = 0; i < planks; i++) {
+      const x0 = i * plankW + plankW * 0.5
+      for (let y = 2; y < size; y += 5) {
+        ctx.beginPath()
+        ctx.moveTo(x0 - plankW * 0.3, y)
+        ctx.lineTo(x0 + plankW * 0.3 + (rand() - 0.5) * 4, y)
+        ctx.stroke()
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.repeat.set(8, 1)
+    tex.needsUpdate = true
+    return tex
+  }, [])
+  useEffect(() => () => texture.dispose(), [texture])
+  return texture
+}
+
+/**
  * The 3D replacement for Meadow.tsx's flat dock silhouette: a real plank
  * platform with posts descending toward the water, instead of a 2D trapezoid
  * faking perspective with a slightly wider near edge.
@@ -37,12 +91,13 @@ export function DockMesh({ palette }: { palette: ScenePalette }) {
   const wood = shadeHex('#5b4230', 0.3 + 0.65 * palette.lightIntensity)
   const postWood = shadeHex(wood, 0.7)
   const anchor = toWorld(DOCK_X, DOCK_Y, groundZAt(DOCK_X, DOCK_Y) + 12)
+  const plankTexture = usePlankTexture()
 
   return (
     <group position={anchor}>
       <mesh position={[DOCK_WIDTH / 2, 0, 0]} castShadow receiveShadow>
         <boxGeometry args={[DOCK_WIDTH, DOCK_THICK, DOCK_PLANK_DEPTH]} />
-        <meshStandardMaterial color={wood} roughness={0.85} />
+        <meshStandardMaterial color={wood} map={plankTexture} roughness={0.85} />
       </mesh>
       {DOCK_POST_XS.map((px, i) => (
         <mesh key={i} position={[px, -22, 0]} castShadow>
@@ -51,6 +106,49 @@ export function DockMesh({ palette }: { palette: ScenePalette }) {
         </mesh>
       ))}
     </group>
+  )
+}
+
+/**
+ * `DodecahedronGeometry(r, 0)` is the exact same 20-vertex shape at every
+ * size — the three rocks read as one primitive scaled three ways rather than
+ * three actual stones. Nudging each vertex radially by a seeded random
+ * amount keeps the low-poly faceted style (no extra subdivision) but gives
+ * each rock a genuinely different silhouette.
+ */
+function useDisplacedRockGeometry(radius: number, seed: number): THREE.BufferGeometry {
+  const geometry = useMemo(() => {
+    const geo = new THREE.DodecahedronGeometry(radius, 0)
+    const pos = geo.attributes.position
+    const rand = mulberry32(seed)
+    const v = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i)
+      const jitter = 0.82 + rand() * 0.36
+      v.multiplyScalar(jitter)
+      pos.setXYZ(i, v.x, v.y, v.z)
+    }
+    pos.needsUpdate = true
+    geo.computeVertexNormals()
+    return geo
+  }, [radius, seed])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  return geometry
+}
+
+function Rock({ rock, index, stone }: { rock: (typeof ROCKS)[number]; index: number; stone: string }) {
+  const geometry = useDisplacedRockGeometry(rock.r, 8100 + index * 37)
+  const [wx, wy, wz] = toWorld(rock.x, rock.y, groundZAt(rock.x, rock.y) + 6)
+  return (
+    <mesh
+      position={[wx, wy, wz]}
+      geometry={geometry}
+      rotation={[index * 0.5, index * 0.8, index * 0.3]}
+      castShadow
+      receiveShadow
+    >
+      <meshStandardMaterial color={stone} roughness={0.92} />
+    </mesh>
   )
 }
 
@@ -64,21 +162,9 @@ export function RockMeshes({ palette }: { palette: ScenePalette }) {
 
   return (
     <group>
-      {ROCKS.map((rock, i) => {
-        const [wx, wy, wz] = toWorld(rock.x, rock.y, groundZAt(rock.x, rock.y) + 6)
-        return (
-          <mesh
-            key={i}
-            position={[wx, wy, wz]}
-            rotation={[i * 0.5, i * 0.8, i * 0.3]}
-            castShadow
-            receiveShadow
-          >
-            <dodecahedronGeometry args={[rock.r, 0]} />
-            <meshStandardMaterial color={stone} roughness={0.92} />
-          </mesh>
-        )
-      })}
+      {ROCKS.map((rock, i) => (
+        <Rock key={i} rock={rock} index={i} stone={stone} />
+      ))}
     </group>
   )
 }
