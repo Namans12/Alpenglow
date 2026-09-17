@@ -1,5 +1,6 @@
 import { Canvas, useThree } from '@react-three/fiber'
-import { useEffect } from 'react'
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
+import * as THREE from 'three'
 import type { OrthographicCamera } from 'three'
 import type { ScenePalette } from '../core/palette'
 import type { OpticsState } from '../core/optics'
@@ -20,8 +21,32 @@ import { DockMesh, RockMeshes } from './ShoreProps'
 import { TerrainMesh } from './TerrainMesh'
 import { TwilightSky } from './TwilightSky'
 import { VegetationInstances } from './VegetationInstances'
+import { WaterMesh } from './WaterMesh'
+import { WindClockProvider } from './useWindClock'
 
 const CAMERA_Z = 1200
+
+class Scene3DErrorBoundary extends Component<
+  { children: ReactNode; onFailure?: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    // Keep the fallback silent for viewers, but preserve a useful diagnostic
+    // for development and bug reports.
+    console.error('Alpenglow 3D scene failed; falling back to SVG', error, info)
+    this.props.onFailure?.()
+  }
+
+  render() {
+    return this.state.hasError ? null : this.props.children
+  }
+}
 
 /**
  * Points the default camera straight down -Z at the scene's center and sizes
@@ -104,6 +129,9 @@ export interface TerrainForestCabinCanvasProps {
   weather: WeatherState
   fogAmount: number
   optics: OpticsState
+  glitter: import('../core/scene').Glitter | null
+  onFailure?: () => void
+  onReady?: () => void
 }
 
 /**
@@ -123,61 +151,116 @@ export interface TerrainForestCabinCanvasProps {
 export function TerrainForestCabinCanvas(props: TerrainForestCabinCanvasProps) {
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
-      <Canvas
-        orthographic
-        gl={{ alpha: true, antialias: true }}
-        shadows
-        dpr={[1, 2]}
-        style={{ display: 'block', width: '100%', height: '100%' }}
-      >
-        <FitCamera />
-        <SceneLighting
-          sunElevationDeg={props.sunElevationDeg}
-          sunX={props.sunX}
-          sunVisible={props.sunVisible}
-          moonElevationDeg={props.moonElevationDeg}
-          moonX={props.moonX}
-          moonVisible={props.moonVisible}
-          moonIllumination={props.moonIllumination}
-          lightIntensity={props.palette.lightIntensity}
-          ambientHex={props.palette.ambient}
-          groundHex={props.palette.ramp[4]}
-          night={props.lighting.night}
-        />
-        <TwilightSky optics={props.optics} />
-        <RainbowArc rainbow={props.optics.rainbow} />
-        <GodrayShafts
-          optics={props.optics}
-          palette={props.palette}
-          sunX={props.sunX}
-          sunY={props.sunY}
-        />
-        <TerrainMesh
-          palette={props.palette}
-          snowLineFrac={props.snowLineFrac}
-          alpenglow={props.optics.alpenglow}
-        />
-        <ForestInstances
-          palette={props.palette}
-          lighting={props.lighting}
-          snowCover={props.snowCover}
-        />
-        <CabinMesh palette={props.palette} windowsLit={props.windowsLit} snowCover={props.snowCover} />
-        <GroundMesh palette={props.palette} snowCover={props.snowCover} />
-        <DockMesh palette={props.palette} />
-        <RockMeshes palette={props.palette} />
-        <VegetationInstances palette={props.palette} />
-        <MoonMesh
-          x={props.moonX}
-          y={props.moonY}
-          illumination={props.moonIllumination}
-          phase={props.moonPhase}
-          visible={props.moonVisible}
-        />
-        <CloudBillboards clouds={props.clouds} palette={props.palette} />
-        <FogBanks amount={props.fogAmount} palette={props.palette} />
-        <PrecipitationInstances weather={props.weather} />
-      </Canvas>
+      <Scene3DErrorBoundary onFailure={props.onFailure}>
+        <Canvas
+          orthographic
+          gl={{ alpha: true, antialias: true }}
+          onCreated={({ gl }) => {
+            // Match the HDR hybrid's ACES highlight rolloff. Without this,
+            // standard materials in the 3D path clip sunlit snow and cabin
+            // edges much earlier than the lake/sky underneath them.
+            gl.toneMapping = THREE.ACESFilmicToneMapping
+            gl.toneMappingExposure = 1.05
+            const handleContextLost = (event: Event) => {
+              event.preventDefault()
+              props.onFailure?.()
+            }
+            gl.domElement.addEventListener('webglcontextlost', handleContextLost, { once: true })
+            if (gl.getContext().isContextLost()) {
+              props.onFailure?.()
+            } else {
+              props.onReady?.()
+            }
+          }}
+          shadows="soft"
+          dpr={[1, 2]}
+          style={{ display: 'block', width: '100%', height: '100%' }}
+        >
+          <WindClockProvider
+            windSpeed={props.weather.windSpeed}
+            windDirX={props.weather.windDirX ?? 1}
+          >
+            <FitCamera />
+            {/* Aerial perspective. The oldest depth cue in landscape
+                painting: air is not empty, so the further a ridge sits the
+                more of the sky's own colour it takes on, losing contrast
+                and saturation until it dissolves into the horizon. Without
+                it every range reads as an equally-present flat cutout no
+                matter how well it is lit.
+
+                The near/far bounds are in camera distance, and this is an
+                orthographic camera parked at z=+1200 looking down -Z, so
+                the scene's depth planes sit at: foothills ~1260, mid ridge
+                ~1340, far range ~1460, with the cabin/shore/water around
+                ~1200. Starting the haze just in front of the shoreline and
+                ending past the far range gives roughly 20% / 40% / 75%
+                haze across the three ranges — a real recession, while the
+                foreground the eye actually rests on stays crisp. Tuned by
+                eye against a bright noon scene: starting the haze any
+                closer bleaches the mid ridge, which is the composition's
+                hero and needs to keep its own colour and contrast.
+
+                palette.haze is already computed per time-of-day ("distance
+                fog tint layered between mountain ranges"), so the ranges
+                dissolve into whatever the sky is genuinely doing: blue at
+                noon, rose at dusk, near-black at midnight. */}
+            <fog attach="fog" args={[props.palette.haze, 1255, 1660]} />
+            <SceneLighting
+              sunElevationDeg={props.sunElevationDeg}
+              sunX={props.sunX}
+              sunVisible={props.sunVisible}
+              moonElevationDeg={props.moonElevationDeg}
+              moonX={props.moonX}
+              moonVisible={props.moonVisible}
+              moonIllumination={props.moonIllumination}
+              lightIntensity={props.palette.lightIntensity}
+              ambientHex={props.palette.ambient}
+              groundHex={props.palette.ramp[4]}
+              night={props.lighting.night}
+            />
+            <TwilightSky optics={props.optics} />
+            <RainbowArc rainbow={props.optics.rainbow} />
+            <GodrayShafts
+              optics={props.optics}
+              palette={props.palette}
+              sunX={props.sunX}
+              sunY={props.sunY}
+            />
+            <TerrainMesh
+              palette={props.palette}
+              snowLineFrac={props.snowLineFrac}
+              alpenglow={props.optics.alpenglow}
+            />
+            <WaterMesh
+              palette={props.palette}
+              weather={props.weather}
+              lighting={props.lighting}
+              glitter={props.glitter}
+              fogAmount={props.fogAmount}
+            />
+            <ForestInstances
+              palette={props.palette}
+              lighting={props.lighting}
+              snowCover={props.snowCover}
+            />
+            <CabinMesh palette={props.palette} windowsLit={props.windowsLit} snowCover={props.snowCover} />
+            <GroundMesh palette={props.palette} snowCover={props.snowCover} />
+            <DockMesh palette={props.palette} />
+            <RockMeshes palette={props.palette} />
+            <VegetationInstances palette={props.palette} />
+            <MoonMesh
+              x={props.moonX}
+              y={props.moonY}
+              illumination={props.moonIllumination}
+              phase={props.moonPhase}
+              visible={props.moonVisible}
+            />
+            <CloudBillboards clouds={props.clouds} palette={props.palette} />
+            <FogBanks amount={props.fogAmount} palette={props.palette} />
+            <PrecipitationInstances weather={props.weather} />
+          </WindClockProvider>
+        </Canvas>
+      </Scene3DErrorBoundary>
     </div>
   )
 }

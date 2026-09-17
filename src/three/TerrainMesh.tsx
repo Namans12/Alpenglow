@@ -132,9 +132,17 @@ export function TerrainMesh({
   // lands on summits, not the low foothills right at the shoreline.
   const glowTint = computeAlpenglowTint(alpenglow)
 
+  // Relief displaces along Z, straight toward/away from the orthographic
+  // camera — so it never disturbs the art-directed ridgeline silhouette,
+  // it only tilts surface normals. That tilt is the entire point: it is
+  // what lets a real directional light carve facets, gullies and catch-lit
+  // spurs out of what would otherwise be a flat plane. Kept well under the
+  // ~120-unit gap between ranges so no range can punch through its
+  // neighbour. Far range gets less because distance haze eats the detail
+  // anyway; the mid range is the scene's hero ridge and carries the most.
   const farGeo = useRangeGeometry(
     FAR_RANGE_PATH,
-    { columns: 96, rows: 5, baseZ: -260, reliefAmplitude: 22, seed: 101 },
+    { columns: 128, rows: 18, baseZ: -260, reliefAmplitude: 26, seed: 101 },
     palette.ramp[0],
     palette.ramp[1],
     snowCoverage,
@@ -142,7 +150,7 @@ export function TerrainMesh({
   )
   const midGeo = useRangeGeometry(
     MID_RANGE_PATH,
-    { columns: 96, rows: 6, baseZ: -140, reliefAmplitude: 30, seed: 202 },
+    { columns: 128, rows: 20, baseZ: -140, reliefAmplitude: 38, seed: 202 },
     palette.ramp[2],
     palette.ramp[1],
     midDusting,
@@ -150,7 +158,7 @@ export function TerrainMesh({
   )
   const foothillGeo = useRangeGeometry(
     FOOTHILLS_PATH,
-    { columns: 64, rows: 4, baseZ: -60, reliefAmplitude: 10, seed: 303 },
+    { columns: 96, rows: 14, baseZ: -60, reliefAmplitude: 30, seed: 303 },
     palette.ramp[2],
     palette.ramp[1],
     0,
@@ -163,14 +171,23 @@ export function TerrainMesh({
           each quad — cheap insurance against silently culled front faces,
           and there's no back side of a mountain to ever see in this scene
           anyway. */}
+      {/* meshSTANDARDMaterial, not basic. These ranges carry real per-vertex
+          normals (see useRangeGeometry) and both shadow flags, but a basic
+          material is unlit — it ignores every light, normal and shadow in
+          the scene and just paints the vertex colors flat. That made all of
+          that machinery dead weight and rendered the mountains as literal
+          flat cutouts, which is exactly what they looked like. Standard
+          material spends the normals: ridges catch the key light and faces
+          fall away from it, at every sun and moon angle, for free.
+          Rock is fully dielectric and very rough. */}
       <mesh geometry={farGeo} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.95} metalness={0.02} side={THREE.DoubleSide} />
+        <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.96} metalness={0} />
       </mesh>
       <mesh geometry={midGeo} receiveShadow castShadow>
-        <meshStandardMaterial vertexColors roughness={0.92} metalness={0.02} side={THREE.DoubleSide} />
+        <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.94} metalness={0} />
       </mesh>
       <mesh geometry={foothillGeo} receiveShadow castShadow>
-        <meshStandardMaterial vertexColors roughness={0.9} metalness={0.02} side={THREE.DoubleSide} />
+        <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.92} metalness={0} />
       </mesh>
     </group>
   )
