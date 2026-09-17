@@ -5,15 +5,32 @@ body,
   margin: 0;
 }
 
-/* Live-conditions readout for the demo app (not part of the component). */
-.rtl-conditions {
+/* Bottom-left stack: clock above the live-conditions readout — see App.tsx.
+   Fixed-positioned here so both children just flow inside it instead of
+   each needing their own pixel-offset math. */
+.corner-stack-left {
   position: fixed;
   left: 18px;
   bottom: 16px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.rtl-clock {
+  font: 600 13px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+/* Live-conditions readout for the demo app (not part of the component). */
+.rtl-conditions {
   font: 500 13px/1.4 system-ui, sans-serif;
   letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.82);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-  pointer-events: none;
 }

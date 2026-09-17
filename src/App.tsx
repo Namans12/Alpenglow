@@ -1,5 +1,7 @@
 import { useLiveWeather } from './core/liveWeather'
 import { clamp } from './core/palette'
+import { ClockReadout } from './radio/ClockReadout'
+import { RadioWidget } from './radio/RadioWidget'
 import { RealTimeLandscape, type RealTimeLandscapeProps } from './RealTimeLandscape'
 import type { WeatherState } from './core/weather'
 
@@ -71,13 +73,17 @@ export default function App() {
         scene3D={parseScene3D()}
         style={{ position: 'fixed', inset: 0 }}
       />
-      {!devOverride && weather?.label && (
-        <div className="rtl-conditions">
-          {place ? `${place} — ` : ''}
-          {weather.label}
-          {weather.temperatureC != null && ` · ${Math.round(weather.temperatureC)}°C`}
-        </div>
-      )}
+      <RadioWidget />
+      <div className="corner-stack-left">
+        <ClockReadout />
+        {!devOverride && weather?.label && (
+          <div className="rtl-conditions">
+            {place ? `${place} · ` : ''}
+            {weather.label}
+            {weather.temperatureC != null && ` · ${Math.round(weather.temperatureC)}°C`}
+          </div>
+        )}
+      </div>
     </>
   )
 }
