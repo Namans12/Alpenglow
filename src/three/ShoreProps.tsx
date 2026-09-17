@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
-import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { albedoHex, lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
 import { toWorld } from './coords'
@@ -87,8 +87,12 @@ function usePlankTexture(): THREE.Texture {
  * platform with posts descending toward the water, instead of a 2D trapezoid
  * faking perspective with a slightly wider near edge.
  */
-export function DockMesh({ palette }: { palette: ScenePalette }) {
-  const wood = shadeHex('#5b4230', 0.3 + 0.65 * palette.lightIntensity)
+export function DockMesh() {
+  // See CabinMesh.tsx / albedoHex's doc comment: this used to darken toward
+  // black as lightIntensity fell, stacking on top of the real dimming this
+  // now-lit dock material already gets from SceneLighting, and would have
+  // crushed the planks to black at night the same way the cabin walls did.
+  const wood = '#5b4230'
   const postWood = shadeHex(wood, 0.7)
   const anchor = toWorld(DOCK_X, DOCK_Y, groundZAt(DOCK_X, DOCK_Y) + 12)
   const plankTexture = usePlankTexture()
@@ -158,7 +162,8 @@ function Rock({ rock, index, stone }: { rock: (typeof ROCKS)[number]; index: num
  * instead of a painted highlight ellipse standing in for both.
  */
 export function RockMeshes({ palette }: { palette: ScenePalette }) {
-  const stone = shadeHex(lerpHex('#9a9a92', palette.ambient, 0.2), 0.35 + 0.65 * palette.lightIntensity)
+  // See CabinMesh.tsx / albedoHex's doc comment.
+  const stone = lerpHex('#9a9a92', albedoHex(palette.ambient), 0.2)
 
   return (
     <group>

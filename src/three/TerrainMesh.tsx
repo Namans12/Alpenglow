@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
-import { clamp, type ScenePalette } from '../core/palette'
+import { albedoHex, clamp, type ScenePalette } from '../core/palette'
 import type { AlpenglowState } from '../core/optics'
 import { FAR_RANGE_PATH, FOOTHILLS_PATH, LAKE_Y, MID_RANGE_PATH } from '../layers/geometry'
 import { hexToRgb, ridgeVertices } from '../webgl/terrainProfile'
@@ -140,27 +140,38 @@ export function TerrainMesh({
   // ~120-unit gap between ranges so no range can punch through its
   // neighbour. Far range gets less because distance haze eats the detail
   // anyway; the mid range is the scene's hero ridge and carries the most.
+  // albedoHex, not the raw palette hex: palette.ramp is authored as a FINAL
+  // unlit pixel color (night values are deliberately near-black, since the
+  // SVG/WebGL renderers paint it directly with no lighting model). Feeding
+  // that straight in as this now-lit material's color multiplied it by
+  // SceneLighting's own independent night-dimming — two darkening curves
+  // stacked — and crushed the terrain toward black far more than intended.
+  // See albedoHex's doc comment.
+  const rockHexFar = albedoHex(palette.ramp[0])
+  const rockHexMid = albedoHex(palette.ramp[2])
+  const snowHex = albedoHex(palette.ramp[1])
+
   const farGeo = useRangeGeometry(
     FAR_RANGE_PATH,
     { columns: 128, rows: 18, baseZ: -260, reliefAmplitude: 26, seed: 101 },
-    palette.ramp[0],
-    palette.ramp[1],
+    rockHexFar,
+    snowHex,
     snowCoverage,
     glowTint,
   )
   const midGeo = useRangeGeometry(
     MID_RANGE_PATH,
     { columns: 128, rows: 20, baseZ: -140, reliefAmplitude: 38, seed: 202 },
-    palette.ramp[2],
-    palette.ramp[1],
+    rockHexMid,
+    snowHex,
     midDusting,
     glowTint,
   )
   const foothillGeo = useRangeGeometry(
     FOOTHILLS_PATH,
     { columns: 96, rows: 14, baseZ: -60, reliefAmplitude: 30, seed: 303 },
-    palette.ramp[2],
-    palette.ramp[1],
+    rockHexMid,
+    snowHex,
     0,
   )
 

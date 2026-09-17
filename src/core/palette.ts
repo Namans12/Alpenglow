@@ -56,6 +56,96 @@ export function shadeHex(hex: string, factor: number): string {
   return lerpHex('#000000', hex, clamp(factor, 0, 1))
 }
 
+function hexToRgbChannels(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff]
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  r /= 255
+  g /= 255
+  b /= 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h: number
+  switch (max) {
+    case r:
+      h = (g - b) / d + (g < b ? 6 : 0)
+      break
+    case g:
+      h = (b - r) / d + 2
+      break
+    default:
+      h = (r - g) / d + 4
+  }
+  return [h / 6, s, l]
+}
+
+function hueToRgbChannel(p: number, q: number, t: number): number {
+  if (t < 0) t += 1
+  if (t > 1) t -= 1
+  if (t < 1 / 6) return p + (q - p) * 6 * t
+  if (t < 1 / 2) return q
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
+  return p
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) {
+    const v = Math.round(l * 255)
+    return [v, v, v]
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  return [
+    Math.round(hueToRgbChannel(p, q, h + 1 / 3) * 255),
+    Math.round(hueToRgbChannel(p, q, h) * 255),
+    Math.round(hueToRgbChannel(p, q, h - 1 / 3) * 255),
+  ]
+}
+
+/**
+ * Re-lightens a palette hex authored as a FINAL, unlit on-screen pixel color
+ * into a neutral reflectance suitable as a REAL (lit) material's albedo.
+ *
+ * Every ScenePalette color (ramp, ambient, haze, ...) bakes in day/night
+ * brightness, because the SVG and WebGL-hybrid renderers paint these values
+ * directly with no lighting model at all — for them, the color IS the final
+ * pixel. The 3D scene's lit meshes (terrain, forest, ground, cabin, dock,
+ * rocks) feed these same palette colors in as a `meshStandardMaterial`'s
+ * `color`/vertex-color — i.e. as albedo, which then gets multiplied by
+ * SceneLighting's own independently-computed day/night light intensity.
+ * Feeding an already-near-black night ramp color to a material that's ALSO
+ * about to be lit by near-zero night light multiplies two darkening curves
+ * together, crushing the result to near-total black — this is what made the
+ * cabin walls disappear at night while the (unlit, emissive) windows kept
+ * glowing right next to them.
+ *
+ * The fix is the standard PBR separation of concerns: a surface's albedo is
+ * a property of the surface, not of the light falling on it. This keeps a
+ * color's hue and saturation — the actual "what color, what mood" content,
+ * genuinely worth preserving as time-of-day color-grading (rock reading
+ * cooler at night, warmer at golden hour) — while flooring its lightness so
+ * it never goes so dark that multiplying by a second, real darkening curve
+ * crushes it past readable. Real lights are then 100% of what makes a lit
+ * surface dim at night, exactly once, instead of twice.
+ */
+export function albedoHex(hex: string, minLightness = 0.4): string {
+  const [r, g, b] = hexToRgbChannels(hex)
+  const [h, s, l] = rgbToHsl(r, g, b)
+  const [nr, ng, nb] = hslToRgb(h, s, Math.max(l, minLightness))
+  return (
+    '#' +
+    [nr, ng, nb]
+      .map((v) => clamp(v, 0, 255).toString(16).padStart(2, '0'))
+      .join('')
+  )
+}
+
 // Keyed to SUN ELEVATION (degrees), not clock time, so colors always match
 // the sun's actual position in every season. Symmetric dawn/dusk. Ramps are
 // modeled on the Firewatch / WPA-poster look: warm light at the horizon

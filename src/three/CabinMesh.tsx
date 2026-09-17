@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
-import { lerpHex, shadeHex, type ScenePalette } from '../core/palette'
+import { albedoHex, lerpHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
 import { ChimneySmoke } from './ChimneySmoke'
@@ -179,12 +179,25 @@ export function CabinMesh({
   windowsLit: boolean
   snowCover?: number
 }) {
-  const li = palette.lightIntensity
-  const wallColor = shadeHex(lerpHex('#8a6138', palette.ambient, 0.22), 0.35 + 0.65 * li)
-  const roofColor = shadeHex(lerpHex('#4c3a2c', palette.ambient, 0.15), 0.35 + 0.6 * li)
-  const stoneColor = shadeHex(lerpHex('#8a8d94', palette.ambient, 0.2), 0.35 + 0.65 * li)
-  const trimColor = shadeHex('#3a2c20', 0.4 + 0.55 * li)
-  const snowColor = lerpHex('#ffffff', palette.haze, 0.15)
+  // These used to end in `shadeHex(..., 0.35 + 0.65 * palette.lightIntensity)`
+  // — manually darkening the wall/roof/stone toward black as lightIntensity
+  // fell at night. That was needed back when this cabin was unlit (or a
+  // stand-in for one): with no real light in the scene, something had to
+  // encode "it's dark now" into the material color itself. Now the cabin
+  // sits under real directional + hemisphere lights (SceneLighting.tsx) that
+  // already dim correctly at night — the leftover manual darkening was
+  // stacking on TOP of that real dimming and crushing the walls to
+  // near-total black while the (unlit, emissive) windows kept glowing right
+  // next to them, which is exactly the "walls have vanished" bug. albedoHex
+  // on the ambient tint for the same reason: palette.ambient is itself a
+  // final-pixel color that goes near-black at night, so mixing it in
+  // unmodified reintroduced the same problem through a smaller door.
+  const ambientTint = albedoHex(palette.ambient)
+  const wallColor = lerpHex('#8a6138', ambientTint, 0.22)
+  const roofColor = lerpHex('#4c3a2c', ambientTint, 0.15)
+  const stoneColor = lerpHex('#8a8d94', ambientTint, 0.2)
+  const trimColor = '#3a2c20'
+  const snowColor = lerpHex('#ffffff', albedoHex(palette.haze), 0.15)
   const snow = Math.max(0, Math.min(1, snowCover))
 
   const roofGeo = useMemo(

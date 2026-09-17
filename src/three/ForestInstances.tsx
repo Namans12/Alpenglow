@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { clamp, lerpHex, type ScenePalette } from '../core/palette'
-import type { LightingState } from '../core/scene'
+import { albedoHex, clamp, lerpHex, type ScenePalette } from '../core/palette'
 import { BACK_ROW, MID_ROW, NEAR_ROW } from '../layers/Forest'
 import type { TreeInstance } from '../layers/treeShapes'
 import { hexToRgb } from '../webgl/terrainProfile'
@@ -222,6 +221,7 @@ function TreeRow3D({
           count={spireFoliage.length}
           castShadow
           receiveShadow
+          frustumCulled={false}
         >
           <meshStandardMaterial roughness={0.85} metalness={0.02} />
         </instancedMesh>
@@ -233,22 +233,23 @@ function TreeRow3D({
           count={bushyFoliage.length}
           castShadow
           receiveShadow
+          frustumCulled={false}
         >
           <meshStandardMaterial roughness={0.85} metalness={0.02} />
         </instancedMesh>
       )}
       {snags.length > 0 && (
-        <instancedMesh ref={snagRef} args={[snagGeo, undefined, snags.length]} count={snags.length} castShadow>
+        <instancedMesh ref={snagRef} args={[snagGeo, undefined, snags.length]} count={snags.length} castShadow frustumCulled={false}>
           <meshStandardMaterial color={colorHex} roughness={0.95} />
         </instancedMesh>
       )}
       {showSnow && (
-        <instancedMesh ref={snowRef} args={[snowCapGeo, undefined, Math.max(1, foliage.length)]} count={foliage.length}>
+        <instancedMesh ref={snowRef} args={[snowCapGeo, undefined, Math.max(1, foliage.length)]} count={foliage.length} frustumCulled={false}>
           <meshStandardMaterial color={snowColorHex} roughness={0.8} transparent opacity={clamp(snowCoverage, 0, 1) * 0.85} />
         </instancedMesh>
       )}
       {foliage.length > 0 && (
-        <instancedMesh ref={trunkRef} args={[trunkGeo, undefined, foliage.length]} count={foliage.length} castShadow>
+        <instancedMesh ref={trunkRef} args={[trunkGeo, undefined, foliage.length]} count={foliage.length} castShadow frustumCulled={false}>
           <meshStandardMaterial color="#4a3527" roughness={0.95} />
         </instancedMesh>
       )}
@@ -264,18 +265,25 @@ function TreeRow3D({
  */
 export function ForestInstances({
   palette,
-  lighting,
   snowCover = 0,
 }: {
   palette: ScenePalette
-  lighting: LightingState
   snowCover?: number
 }) {
-  const { night } = lighting
-  const back = lerpHex(palette.ramp[3], palette.haze, 0.5 + night * 0.1)
-  const mid = lerpHex(palette.ramp[3], palette.haze, 0.22)
-  const near = lerpHex(palette.ramp[3], '#0a1208', 0.12 + night * 0.2)
-  const snowTint = lerpHex('#ffffff', palette.haze, 0.25)
+  // albedoHex both operands: palette.ramp and palette.haze are both final
+  // unlit-pixel colors (near-black by design at night). This material is
+  // lit, and its own real light already goes dim at night — mixing in the
+  // raw palette hexes stacked a second, redundant darkening curve on top,
+  // which is why the whole treeline nearly disappeared at night. The old
+  // `+ night * 0.1/0.2` terms were the same manual night-compensation this
+  // now-real lighting makes unnecessary, so they're dropped rather than
+  // fighting the light for how dark "night" should be.
+  const rampHex = albedoHex(palette.ramp[3])
+  const hazeHex = albedoHex(palette.haze)
+  const back = lerpHex(rampHex, hazeHex, 0.5)
+  const mid = lerpHex(rampHex, hazeHex, 0.22)
+  const near = lerpHex(rampHex, '#1a2a14', 0.12)
+  const snowTint = lerpHex('#ffffff', hazeHex, 0.25)
   const coverage = clamp(snowCover, 0, 1)
 
   return (

@@ -240,12 +240,11 @@ export function TerrainForestCabinCanvas(props: TerrainForestCabinCanvasProps) {
             />
             <ForestInstances
               palette={props.palette}
-              lighting={props.lighting}
               snowCover={props.snowCover}
             />
             <CabinMesh palette={props.palette} windowsLit={props.windowsLit} snowCover={props.snowCover} />
             <GroundMesh palette={props.palette} snowCover={props.snowCover} />
-            <DockMesh palette={props.palette} />
+            <DockMesh />
             <RockMeshes palette={props.palette} />
             <VegetationInstances palette={props.palette} />
             <MoonMesh

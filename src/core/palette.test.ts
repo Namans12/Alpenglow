@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clamp, lerpHex, scenePalette, shadeHex } from './palette'
+import { albedoHex, clamp, lerpHex, scenePalette, shadeHex } from './palette'
 
 const HEX = /^#[0-9a-f]{6}$/
 
@@ -29,6 +29,50 @@ describe('color helpers', () => {
     expect(shadeHex('#ffffff', 0.5)).toBe('#808080')
     expect(shadeHex('#ffffff', 0)).toBe('#000000')
     expect(shadeHex('#ffffff', 2)).toBe('#ffffff')
+  })
+
+  // This is the fix for the "cabin walls vanish at night" bug: a palette
+  // color authored as a final unlit pixel (night ramp colors are very dark
+  // by design) must not stay that dark once it becomes a LIT material's
+  // albedo, or the real light's own night-dimming multiplies with it and
+  // crushes the result to near-black.
+  describe('albedoHex', () => {
+    it('floors lightness on a very dark color without touching its hue', () => {
+      // A real night ramp value (core/palette.ts KEYFRAMES[-90].ramp[0]).
+      const lifted = albedoHex('#262f4d')
+      expect(lifted).toMatch(HEX)
+      const [lr, lg, lb] = channels(lifted)
+      const [dr, dg, db] = channels('#262f4d')
+      // Lifted, not darkened further.
+      expect(lr + lg + lb).toBeGreaterThan(dr + dg + db)
+      // Still recognizably the same (cool, blue-leaning) color — the hue
+      // ordering between channels is preserved, only overall lightness
+      // moved.
+      expect(lb).toBeGreaterThan(lr)
+      expect(lb).toBeGreaterThan(lg)
+    })
+
+    it('leaves an already-light color unchanged', () => {
+      // A noon ramp value (KEYFRAMES[60].ramp[0]) — already well above the
+      // floor, so there is nothing to lift.
+      expect(albedoHex('#8fb0cf')).toBe('#8fb0cf')
+    })
+
+    it('passes pure white and pure black through predictably', () => {
+      expect(albedoHex('#ffffff')).toBe('#ffffff')
+      // Black has no hue/saturation to preserve — flooring lightness on an
+      // achromatic color just produces a neutral gray at the floor.
+      expect(albedoHex('#000000', 0.4)).toBe('#666666')
+    })
+
+    it('never darkens — output lightness is always >= the requested floor', () => {
+      for (const hex of ['#0c111f', '#070b16', '#12182e', '#1c2440']) {
+        const [r, g, b] = channels(albedoHex(hex, 0.4))
+        // 0.4 lightness on a fully desaturated channel spread is ~102/255;
+        // allow generous rounding slack rather than reimplement HSL math here.
+        expect(Math.max(r, g, b)).toBeGreaterThanOrEqual(95)
+      }
+    })
   })
 
   it('clamp bounds values', () => {

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import * as THREE from 'three'
-import { lerpHex } from '../core/palette'
+import { albedoHex, lerpHex } from '../core/palette'
 import { hexToRgb } from '../webgl/terrainProfile'
 
 const DEG2RAD = Math.PI / 180
@@ -76,12 +76,44 @@ export function SceneLighting({
 
   const sunIntensity = sunVisible ? 0.4 + lightIntensity * 2.6 : 0
   const moonIntensity = moonVisible ? moonIllumination * 0.5 : 0
-  const ambient = hexToRgb(ambientHex)
-  // The ground-bounce half darkens further at night than the sky half does —
-  // real bounce light off grass/dirt all but disappears once direct light is
-  // gone, while the sky above still carries a little residual glow.
-  const groundBounce = hexToRgb(lerpHex(groundHex, '#000000', Math.min(1, night * 0.7)))
-  const ambientIntensity = 0.25 + lightIntensity * 0.5 + night * 0.08
+  // albedoHex both palette inputs before anything else touches them: fixing
+  // only the MATERIAL side of this bug (see CabinMesh.tsx) wasn't enough —
+  // this hemisphere light's own COLOR was still the raw, near-black-at-night
+  // palette hex, which starves every surface of light energy regardless of
+  // how correct its albedo is. `finalPixel = albedo * lightColor *
+  // intensity`; if lightColor itself is near-black, a perfectly-fixed white
+  // albedo still renders black. `ambientIntensity` below is the ONE place
+  // day/night brightness should live now — the light's hue-only color and
+  // the deliberate ground-vs-sky night differential (still real: bounce
+  // light off grass genuinely dies faster than the sky's residual glow) are
+  // both computed against a neutralized base.
+  const ambient = hexToRgb(albedoHex(ambientHex))
+  const groundBase = albedoHex(groundHex)
+  // The ground-bounce half still darkens further at night than the sky half
+  // does — real bounce light off grass/dirt all but disappears once direct
+  // light is gone, while the sky above still carries a little residual glow.
+  // Capped well short of fully black, though (was 0.7, uncapped): a
+  // hemisphere light splits illumination by surface orientation — a sloped,
+  // mostly-upward-facing terrain face sits close to the bright sky side, but
+  // a vertical wall (its normal roughly perpendicular to "up") gets close to
+  // a 50/50 blend of the sky and ground colors. Driving the ground color all
+  // the way to black at full night meant every vertical surface — the
+  // cabin's walls above all — lost HALF its light source to nothing, while
+  // sloped terrain barely noticed. That asymmetry, not the wall's albedo,
+  // was the rest of why the cabin still vanished after the material fix:
+  // averaging a normal sky color with literal black is still much darker
+  // than either "real light is dim at night" or "ground bounce fades"
+  // alone justifies.
+  const groundBounce = hexToRgb(lerpHex(groundBase, '#000000', night * 0.55))
+  // Raised from a 0.25 night floor: that value was tuned back when this
+  // hemisphere's color was still the raw, near-black palette hex — i.e. it
+  // was compensating for a color that was ALSO independently dimming toward
+  // zero at night. Once the color was fixed to a neutral, always-legible
+  // reflectance (see the albedoHex calls above), the old intensity floor
+  // was no longer enough on its own: intensity x color x albedo is three
+  // dimming factors multiplied together, and even three "reasonable"
+  // numbers compound to something much darker than any one of them alone.
+  const ambientIntensity = 0.55 + lightIntensity * 0.5 + night * 0.08
 
   return (
     <>
@@ -110,6 +142,16 @@ export function SceneLighting({
         shadow-camera-bottom={-700}
         shadow-camera-near={10}
         shadow-camera-far={2000}
+        // Neither bias was set before. A 1024x1024 map over an 1800x1400-unit
+        // frustum is ~1.7 world units per texel — coarse enough, with zero
+        // bias, to self-shadow box geometry at a grazing light angle (shadow
+        // acne): the cabin was reading as fully shadowed by ITSELF regardless
+        // of how bright or correctly-colored the actual light was, which is
+        // why fixing the light/material colors alone never fixed it.
+        // normalBias (a world-space offset along the surface normal) is more
+        // robust than depth bias alone at this scale.
+        shadow-bias={-0.0006}
+        shadow-normalBias={3}
       />
       {/* Previously the only source of night-time shading was flat ambient —
           moonlit trees/cabin/rocks cast no shadows at all. Real moonlight is
@@ -130,6 +172,8 @@ export function SceneLighting({
         shadow-camera-bottom={-700}
         shadow-camera-near={10}
         shadow-camera-far={2000}
+        shadow-bias={-0.0006}
+        shadow-normalBias={3}
       />
     </>
   )

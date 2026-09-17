@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
-import { clamp, lerpHex, type ScenePalette } from '../core/palette'
+import { albedoHex, clamp, lerpHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
 import { hexToRgb } from '../webgl/terrainProfile'
@@ -84,9 +84,14 @@ export function GroundMesh({
       reliefAmplitude: 12,
       seed: 4242,
     })
+    // albedoHex: palette.ramp[4] is a final unlit-pixel color (near-black at
+    // night by design) but this ground is a lit meshStandardMaterial — see
+    // albedoHex's doc comment for why feeding the raw palette color in here
+    // double-darkens it against the material's own real night lighting.
+    const groundRamp = albedoHex(palette.ramp[4])
     const colors = groundColors(grid.positions, grid.rowT, {
-      base: hexToRgb(lerpHex(palette.ramp[4], '#7fae52', 0.35)),
-      patch: hexToRgb(lerpHex(palette.ramp[4], '#4f8a3d', 0.4)),
+      base: hexToRgb(lerpHex(groundRamp, '#7fae52', 0.35)),
+      patch: hexToRgb(lerpHex(groundRamp, '#4f8a3d', 0.4)),
       snow: hexToRgb('#f2f4f8'),
       snowCoverage: snow,
     })
