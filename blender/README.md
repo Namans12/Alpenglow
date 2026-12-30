@@ -1,0 +1,55 @@
+# Stage bakes
+
+The picture is path traced once in Blender (Cycles), one render per light, then relit live in the browser.
+
+| Step | Command |
+| --- | --- |
+| Build scene | `blender -b --factory-startup --python blender/scene.py -- <assets> <out>` |
+| Preview | `blender -b <out>/scene.blend --python blender/preview.py -- p.png 50 24 -100 32` |
+| Bake reflection | `blender -b <out>/scene.blend --python blender/bake.py -- <out>/mirror mirror 64` |
+| Bake camera | `blender -b <out>/scene.blend --python blender/bake.py -- <out>/main main 72` |
+| Pack for web | `blender -b --factory-startup --python blender/pack.py -- <out> public/stage/lake-cabin` |
+
+`scene.py` is the lake cabin and `nordic.py` the fjord; both load the shared helpers in `kit.py`. The fjord takes a season
+(`blender -b --factory-startup --python blender/nordic.py -- <assets> <out> winter`, then `summer`) and writes `winter.blend` and `summer.blend`,
+each baked and packed like the lake into `public/stage/nordic-winter` and `nordic-summer`. `fuji.py` works the same way with
+`spring`, `summer`, `autumn` and `winter`, packed into `public/stage/fuji-<season>`; its trees are grown by `tree.py`.
+`india.py` (materials and builders) runs `india_scene.py` (layout) and `india_dress.py` (lamps, plants, things people left out) and writes `india.blend`.
+The welcome on the plastered house is `india_mural.png`, drawn by `node blender/india_mural.mjs blender` in a browser, because Blender cannot shape Hindi text.
+The lane drops at `STEPS` and slopes from `SLANT`; the height below the step must match `sunken` in `src/stage/scenes.ts`, or its puddles reflect the wrong place.
+The flag's cloth is not in the bake: `flag.json` says where it hangs and the page draws it, so it can fly.
+`newyork.py` runs the files in `newyork/`: `python -I newyork/city.py <buildings.geojson> <out>` first turns the city's building map into `city.npz` and two ground
+pictures, then `blender -b --factory-startup --python blender/newyork.py -- <assets> <out> <summer|winter>` builds the city, the landmarks, the bridge and the terrace.
+The view is mirrored (river on the right), stands at 40.7640 N 73.9560 W, 162 m up, and looks south-west. A few buildings in front of the river, the avenue and the
+Empire State Building are kept lower than they are. Bake into folders named `ny-summer` and `ny-winter`; the summer colour corrections below are not meant for it.
+The 231 nearest buildings get real windows, sills and roof clutter from `facades_.py`; the rest carry theirs as a pattern. `YAW` in `newyork.py` turns the view and the terrace together,
+and the lights of the bake turn with them. The warm strip under the railing is the `led` material plus the `lampStrip` lights in `terrace_.py`.
+`villa.py` runs the files in `villa/` (`-- <assets> <out> <summer|autumn|winter>`) and borrows the lane's plaster, tiles and walls. It needs no downloads of its own: its hills are the ones west of
+Lake Kawaguchi, shaped from the Fuji survey by `terrain.py villa <fuji.npz> <out>` and stood 1.3 times as high, because they fold down to the water like those round Lake Como. The villa, its garden and both villages are invented.
+`blender -b <out>/summer.blend --python blender/villa/fountain.py -- <out>/fountain.json` then finds where the fountain's water falls in the picture; `pack.py` adds that to `meta.json`. A material with a value
+node called `SPRING` is fountain water and one named `paving...` gets wet: the bake writes both as `marks`, which travel in the green and blue of `veg.webp`. Bake summer into a folder called `green`, to stay clear of the colour corrections below.
+`fountain` in `src/stage/scenes.ts` says how far below the eye the terrace lies; the page draws the water, stops it in hard frost and lets rain leave a shine on the stones.
+`mugs` in `src/stage/scenes.ts` says where the coffee steams, `deck` how far below the eye the terrace lies, so rain can leave a shine on it.
+A bake folder named `winter` or `summer` gets the small colour corrections in `pack.py`. A material with a value node called `LAMP`
+shines only in the lamp layer (windows, street lamps, the paper lantern), and one named `sway_...` moves in the wind.
+A scene with `S['pools']` has no lake: the `pool` attribute on its paving says how low each stone lies, and the page fills the lowest first when it rains.
+`WINDOW` marks lit rooms (own layer; `WINID` gives each room its hour and lamp colour), and lights named `flame...` go in a layer for open flames.
+`S['nosnow']` skips the snow layer where snow never lies.
+
+Sources, run with `python -I`: `dem.py <dir> <teton|ersfjord|fuji>` downloads elevation tiles, `terrain.py <teton|ersfjord|fuji|villa> <dem.npz> <out>` turns them
+into the mountain mesh, and `ph.py <assets> <lake|nordic|india>` downloads the models and textures; New York has its own list in `newyork/assets.py <assets>`. Fuji uses models from the first two sets, the lane from all three.
+With 4 GB of graphics memory, the last layer of `bake.py ... main` (guide) can run out straight after the snow layer. Run the same command again and it adds only that layer.
+If memory runs short, look at the textures first: every picture counts twice, on the graphics card and in memory. The villa caps them at 1024, finer than a pixel at its distances, and went from 8.6 to 5.8 GB.
+For a scene as big as New York set `BAKE_LEAN=1`: each run bakes one layer, frees its memory and stops, so start it again until it prints `ALLDONE`. It needs about 6 GB of free memory;
+watch the disk too, because Windows grows its page file when memory runs short. Streets, walls and windows there glow without being searched for light, or the lamp layer alone takes 8 GB.
+Finished layers are skipped, so delete one EXR to redo just that layer. A full bake takes about 40 minutes on an RTX 3050 Ti. Blender 4.5 LTS.
+
+The moon map in `public/stage/moon.webp` is from NASA's Scientific Visualization Studio (CGI Moon Kit, public domain).
+
+To add a layout: build and bake another scene, pack it to `public/stage/<id>`, and add an entry to `src/stage/scenes.ts`
+with its real place (`home`) and what its ground does in snow (`ground`). Bakes for other times of year go in `seasons`, with a `calendar` of when each begins. Add `still.webp` (fallback) and `thumb.webp` (272 by 153, picker).
+
+New York's building outlines, heights and years: [NYC Open Data, Building Footprints](https://data.cityofnewyork.us/d/5zhs-2jue).
+
+Sources: models and textures from [Poly Haven](https://polyhaven.com) (CC0). Terrain: Teton Range, Wyoming, Ersfjord, Norway, and Mount Fuji, Japan, from
+[Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (USGS 3DEP, Kartverket, NASA SRTM and others).
