@@ -284,6 +284,12 @@
   min-width: 42px;
 }
 
+.rtl-loading {
+  position: absolute; left: 18px; top: 72px; color: #eef4f0;
+  background: #142326bf; border-radius: 12px; padding: 10px;
+  font: 12px system-ui, sans-serif;
+}
+
 /* --- accessibility --------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {

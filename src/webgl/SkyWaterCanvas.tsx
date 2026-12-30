@@ -1,14 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { SkyWaterRenderer, type RenderUniforms } from './renderer'
 import type { SceneUniforms } from './sceneUniforms'
-
-function usePrefersReducedMotion(): boolean {
-  const ref = useRef(false)
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    ref.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-  return ref.current
-}
 
 export interface SkyWaterCanvasProps {
   uniforms: SceneUniforms
@@ -22,6 +14,25 @@ export interface SkyWaterCanvasProps {
    * to a complete scene, not a blank one.
    */
   onFailure: () => void
+  /**
+   * Called once, after the first real frame has actually been drawn to the
+   * canvas — not on mount. `useWebgl` (the parent's flag for "use this
+   * canvas instead of the SVG sky") flips true synchronously on first
+   * render, before this component's mount effect has even constructed a
+   * renderer, let alone compiled shaders or drawn anything. The canvas
+   * starts out blank, and the first real draw doesn't happen until the next
+   * requestAnimationFrame tick after that — which can be a perceptible delay
+   * on a cold load while shaders compile. If the parent turns off the SVG's
+   * own sky gradient the instant `useWebgl` is true (rather than waiting for
+   * this callback), there's a real gap where neither layer has drawn a sky
+   * at all, and the page's dark fallback background shows through behind
+   * the (unconditionally-rendered) mountains as a brief black flash.
+   */
+  onReady?: () => void
+  maxDpr?: number
+  visible?: boolean
+  reducedMotion?: boolean
+  onFrame?: (deltaMs: number) => void
 }
 
 /**
@@ -45,13 +56,19 @@ export interface SkyWaterCanvasProps {
  * reduced-motion behaviour the SVG layers already use, just implemented in
  * JS because a shader render loop can't be paused with a media query.
  */
-export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailure }: SkyWaterCanvasProps) {
+export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailure, onReady, maxDpr = 1.5, visible = true, reducedMotion = false, onFrame }: SkyWaterCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const rendererRef = useRef<SkyWaterRenderer | null>(null)
+  const [prepared, setPrepared] = useState(false)
   const startRef = useRef(0)
   const rafRef = useRef(0)
   const failedRef = useRef(false)
-  const reducedMotion = usePrefersReducedMotion()
+  const readyRef = useRef(false)
+  const maxDprRef = useRef(maxDpr)
+  maxDprRef.current = maxDpr
+  const onFrameRef = useRef(onFrame)
+  onFrameRef.current = onFrame
+  const resizeRef = useRef<(() => void) | null>(null)
 
   // The rAF loop must always read the CURRENT scene, not whatever `uniforms`
   // closed over when the loop's effect last ran — otherwise the sun would
@@ -62,10 +79,21 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
 
   const onFailureRef = useRef(onFailure)
   onFailureRef.current = onFailure
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
+
+  const markReady = () => {
+    if (readyRef.current) return
+    readyRef.current = true
+    onReadyRef.current?.()
+  }
 
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
+    let cancelled = false
+    let compiled = false
+    setPrepared(false)
 
     const fail = (context: string, err: unknown) => {
       if (failedRef.current) return
@@ -80,6 +108,11 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
     canvas.style.cssText =
       'position:absolute;inset:0;width:100%;height:100%;display:block'
     host.appendChild(canvas)
+    const onContextLost = (event: Event) => {
+      event.preventDefault()
+      fail('context loss', new Error('WebGL context lost'))
+    }
+    canvas.addEventListener('webglcontextlost', onContextLost)
 
     let renderer: SkyWaterRenderer
     try {
@@ -92,9 +125,11 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
     rendererRef.current = renderer
 
     const applySize = () => {
+      if (!compiled) return
       const rect = host.getBoundingClientRect()
-      renderer.resize(rect.width, rect.height, window.devicePixelRatio || 1)
+      renderer.resize(rect.width, rect.height, Math.min(window.devicePixelRatio || 1, maxDprRef.current))
     }
+    resizeRef.current = applySize
 
     const resizeObserver = new ResizeObserver(() => {
       if (failedRef.current) return
@@ -106,34 +141,49 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
     })
     resizeObserver.observe(host)
 
-    try {
-      applySize()
-      startRef.current = performance.now()
-    } catch (err) {
-      fail('initial resize', err)
-    }
+    renderer.whenReady().then(() => {
+      if (cancelled || failedRef.current) return
+      try { compiled=true;applySize();startRef.current=performance.now();setPrepared(true) }
+      catch(err){fail('initial resize',err)}
+    }, err => { if (!cancelled) fail('shader preparation',err) })
 
     return () => {
+      cancelled = true
+      canvas.removeEventListener('webglcontextlost', onContextLost)
       resizeObserver.disconnect()
       cancelAnimationFrame(rafRef.current)
       renderer.dispose()
       rendererRef.current = null
       canvas.remove()
+      // Reset so a genuine remount (a new renderer/canvas, per the class
+      // comment above) re-fires onReady once that new instance actually
+      // paints, rather than staying permanently "ready" from a StrictMode
+      // phantom mount that shares this same component instance's refs.
+      readyRef.current = false
+      failedRef.current = false
+      resizeRef.current = null
     }
     // linearFloatFilter is a session capability constant, not a live scene
     // value — it never changes after mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    if (failedRef.current) return
+    try { resizeRef.current?.() }
+    catch { failedRef.current = true; onFailureRef.current() }
+  }, [maxDpr])
+
   // Continuous animation, only when motion is not reduced. Reads
   // uniformsRef.current each tick so the wave animation runs continuously
   // while the underlying scene stays live, without restarting — and hence
   // re-basing — the time origin.
   useEffect(() => {
-    if (reducedMotion) return
+    if (!prepared || reducedMotion || !visible) return
     const renderer = rendererRef.current
     if (!renderer || failedRef.current) return
 
+    let previousMs = performance.now()
     const frame = (nowMs: number) => {
       if (failedRef.current) return
       const timeSeconds = (nowMs - startRef.current) / 1000
@@ -145,6 +195,9 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
       }
       try {
         renderer.render(hybrid)
+        onFrameRef.current?.(nowMs - previousMs)
+        previousMs = nowMs
+        markReady()
       } catch (err) {
         if (!failedRef.current) {
           failedRef.current = true
@@ -157,16 +210,17 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
     }
     rafRef.current = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(rafRef.current)
-  }, [reducedMotion])
+  }, [prepared, reducedMotion, visible])
 
   // Reduced-motion path: one static frame per real scene change.
   useEffect(() => {
-    if (!reducedMotion) return
+    if (!prepared || !reducedMotion || !visible) return
     const renderer = rendererRef.current
     if (!renderer || failedRef.current) return
     const hybrid: RenderUniforms = { ...uniforms, timeSeconds: 0, showSunDisc: 0, mieStrength: 1 }
     try {
       renderer.render(hybrid)
+      markReady()
     } catch (err) {
       if (!failedRef.current) {
         failedRef.current = true
@@ -174,7 +228,7 @@ export function SkyWaterCanvas({ uniforms, linearFloatFilter, className, onFailu
         onFailureRef.current()
       }
     }
-  }, [uniforms, reducedMotion])
+  }, [prepared, uniforms, reducedMotion, visible, maxDpr])
 
   return (
     <div

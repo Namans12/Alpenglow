@@ -2,7 +2,8 @@ import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { albedoHex, lerpHex, shadeHex, type ScenePalette } from '../core/palette'
 import { mulberry32 } from '../core/prng'
-import { bankY } from '../layers/geometry'
+import { groundDepthAt as groundZAt } from './groundSurface'
+import { fbm2D } from './noise'
 import { toWorld } from './coords'
 
 // Matches Meadow.tsx's DOCK/ROCKS screen-space placement, so the 3D versions
@@ -23,14 +24,6 @@ const ROCKS = [
 // Same shore-to-near-edge tilt GroundMesh.tsx uses, so props resting on the
 // ground sit at a consistent depth instead of floating in front of/behind
 // the surface they're supposed to be standing on.
-const FAR_Z = 130
-const NEAR_Z = 260
-function groundZAt(x: number, y: number): number {
-  const shoreY = bankY(x)
-  const t = Math.max(0, Math.min(1, (y - shoreY) / (900 - shoreY)))
-  return FAR_Z + (NEAR_Z - FAR_Z) * t
-}
-
 /**
  * Same neutral-multiply trick CabinMesh.tsx uses for its walls/roof: plank
  * seams running across the deck's width, so the dock reads as individual
@@ -122,17 +115,24 @@ export function DockMesh() {
  */
 function useDisplacedRockGeometry(radius: number, seed: number): THREE.BufferGeometry {
   const geometry = useMemo(() => {
-    const geo = new THREE.DodecahedronGeometry(radius, 0)
+    const geo = new THREE.IcosahedronGeometry(radius, 2)
     const pos = geo.attributes.position
-    const rand = mulberry32(seed)
+    const colors = new Float32Array(pos.count * 3)
     const v = new THREE.Vector3()
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i)
-      const jitter = 0.82 + rand() * 0.36
+      // Non-indexed primitives duplicate shared vertices: hash coordinates,
+      // not array indices, so neighbouring triangles cannot tear apart.
+      const jitter = 0.9 + fbm2D(seed, v.x * 0.1 + v.z * 0.07, v.y * 0.1, 3) * 0.22
+      const flecks = fbm2D(seed+21, v.x*0.55+v.z*0.3, v.y*0.6, 3)
+      const moss = Math.max(0, fbm2D(seed+81,v.x*0.13,v.z*0.15,3)) * Math.max(0,v.y/radius) * 0.6
+      const shade = 0.86 + flecks * 0.24
+      colors.set([shade*(1-moss*0.35),shade,shade*(1-moss*0.45)],i*3)
       v.multiplyScalar(jitter)
-      pos.setXYZ(i, v.x, v.y, v.z)
+      pos.setXYZ(i, v.x * 1.12, v.y * 0.72, v.z * 0.85)
     }
     pos.needsUpdate = true
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.computeVertexNormals()
     return geo
   }, [radius, seed])
@@ -151,7 +151,7 @@ function Rock({ rock, index, stone }: { rock: (typeof ROCKS)[number]; index: num
       castShadow
       receiveShadow
     >
-      <meshStandardMaterial color={stone} roughness={0.92} />
+      <meshStandardMaterial color={stone} vertexColors roughness={0.92} />
     </mesh>
   )
 }

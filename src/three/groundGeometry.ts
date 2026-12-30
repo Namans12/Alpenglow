@@ -10,7 +10,7 @@
 // instead of one flat fill, exactly like terrainGeometry.ts did for the
 // mountains. Kept GL-free and pure so it's unit-testable the same way.
 
-import { fbm1D } from './noise'
+import { fbm1D, fbm2D } from './noise'
 import { toWorld } from './coords'
 
 export interface GroundParams {
@@ -108,18 +108,26 @@ export interface RGB {
 export function groundColors(
   positions: Float32Array,
   rowT: Float32Array,
-  opts: { base: RGB; patch: RGB; snow: RGB; snowCoverage: number },
+  opts: { base: RGB; patch: RGB; snow: RGB; snowCoverage: number; soil?: RGB },
 ): Float32Array {
   const out = new Float32Array(rowT.length * 3)
   for (let i = 0; i < rowT.length; i++) {
     const x = positions[i * 3]
-    const z = positions[i * 3 + 2]
-    const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1
-    const patchT = hash * 0.6
+    const y = positions[i * 3 + 1]
+    const patchT = Math.max(0, Math.min(1, 0.5 + fbm2D(929, x * 0.013, y * 0.018, 4)))
     let r = opts.base.r + (opts.patch.r - opts.base.r) * patchT
     let g = opts.base.g + (opts.patch.g - opts.base.g) * patchT
     let b = opts.base.b + (opts.patch.b - opts.base.b) * patchT
-    const snowT = rowT[i] * opts.snowCoverage
+    if (opts.soil) {
+      const shore = Math.exp(-rowT[i] * 45) * 0.75
+      const pathCenter = 265 + Math.sin(y * 0.018) * 10
+      const path = y < 102 ? Math.exp(-Math.pow((x - pathCenter) / 14, 2)) * 0.6 : 0
+      const soilT = Math.max(shore, path)
+      r += (opts.soil.r - r) * soilT
+      g += (opts.soil.g - g) * soilT
+      b += (opts.soil.b - b) * soilT
+    }
+    const snowT = (0.75 + rowT[i] * 0.25) * opts.snowCoverage
     r += (opts.snow.r - r) * snowT
     g += (opts.snow.g - g) * snowT
     b += (opts.snow.b - b) * snowT

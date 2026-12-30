@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   beginSpotifyLogin,
-  clearTokens,
   completeSpotifyLoginIfRedirected,
   getValidAccessToken,
   isSpotifyConfigured,
@@ -21,6 +20,7 @@ import {
   type SpotifyTrack,
 } from './spotifyApi'
 import type { SpotifySdkPlaybackState, SpotifySdkPlayer, SpotifySdkTrack } from './spotifySdkTypes'
+import { loadPlayerSdk } from './sdkLoader'
 
 const SDK_SRC = 'https://sdk.scdn.co/spotify-player.js'
 const PLAYER_NAME = 'Alpenglow Radio'
@@ -28,18 +28,8 @@ const PLAYER_NAME = 'Alpenglow Radio'
 // Module-level so the SDK script is only ever injected once, no matter how
 // many times this hook mounts (React StrictMode double-invokes effects in
 // dev, and the widget itself could in principle remount).
-let sdkReadyPromise: Promise<void> | null = null
 function loadSpotifySdk(): Promise<void> {
-  if (window.Spotify) return Promise.resolve()
-  if (sdkReadyPromise) return sdkReadyPromise
-  sdkReadyPromise = new Promise((resolve) => {
-    window.onSpotifyWebPlaybackSDKReady = () => resolve()
-    const script = document.createElement('script')
-    script.src = SDK_SRC
-    script.async = true
-    document.body.appendChild(script)
-  })
-  return sdkReadyPromise
+  return loadPlayerSdk(SDK_SRC, 'onSpotifyWebPlaybackSDKReady', () => Boolean(window.Spotify?.Player))
 }
 
 // The redirect exchange is one-shot by nature: it consumes the ?code= from the
@@ -120,6 +110,13 @@ export interface SpotifyPlayerState {
    *  Web API call at all, so it still works when playlist reads are refused. */
   currentTrack: SpotifyTrack | null
   isPlaying: boolean
+  positionMs: number
+  durationMs: number
+  volume: number
+  pause: () => void
+  seek: (ms: number) => void
+  setVolume: (volume: number) => void
+  retry: () => void
   login: () => void
   playTrack: (trackUri: string) => void
   playFromStart: () => void
@@ -130,6 +127,7 @@ export interface SpotifyPlayerState {
 
 function mapSdkTrack(t: SpotifySdkTrack): SpotifyTrack {
   return {
+    ...(t.album?.images?.[0]?.url ? { imageUrl: t.album.images[0].url } : {}),
     id: t.id,
     name: t.name,
     artists: (t.artists ?? []).map((a) => a.name).join(', '),
@@ -174,7 +172,7 @@ export function sdkStateToQueue(state: SpotifySdkPlaybackState): SpotifyTrack[] 
  * bound to whichever playlist is passed in. `playlistId` is expected to
  * already be a bare Spotify playlist ID — see spotifyApi.parsePlaylistId.
  */
-export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState {
+export function useSpotifyPlayer(playlistId: string | null, active = true): SpotifyPlayerState {
   const [status, setStatus] = useState<SpotifyPlaybackStatus>(
     isSpotifyConfigured() ? 'loggedOut' : 'unconfigured',
   )
@@ -188,12 +186,21 @@ export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState 
   // Grows monotonically as SDK playback events arrive — see sdkStateToQueue.
   const [sdkQueue, setSdkQueue] = useState<SpotifyTrack[]>([])
   const [isPlaying, setIsPlaying] = useState(false)
+  const [positionMs, setPositionMs] = useState(0), [durationMs, setDurationMs] = useState(0)
+  const [volume, setVolumeState] = useState(60), volumeRef = useRef(60)
+  const [retryKey, setRetryKey] = useState(0)
+  const activeRef = useRef(active); activeRef.current = active
   // Deliberately separate from `status`: this gates the SDK player's lifetime,
   // and it must NOT change as playback state advances. See the player effect.
   const [hasSession, setHasSession] = useState(false)
 
   const playerRef = useRef<SpotifySdkPlayer | null>(null)
   const deviceIdRef = useRef<string | null>(null)
+  const pause = useCallback(() => {
+    if (!playerRef.current) return
+    playerRef.current.pause().then(() => setIsPlaying(false)).catch(err => setErrorMessage(err instanceof Error ? err.message : String(err)))
+  }, [])
+  useEffect(() => { if (!active) pause() }, [active, pause])
 
   // Redirect-completion + initial login check, once.
   useEffect(() => {
@@ -228,33 +235,42 @@ export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState 
   useEffect(() => {
     if (!hasSession) return
     let cancelled = false
+    let poll: number | undefined
+    let readinessTimer: number | undefined
 
     loadSpotifySdk().then(() => {
       if (cancelled || !window.Spotify) return
       const player = new window.Spotify.Player({
         name: PLAYER_NAME,
-        volume: 0.6,
+        volume: volumeRef.current / 100,
         getOAuthToken: (cb) => {
           getValidAccessToken().then((token) => {
             // Handing back an empty string makes the SDK raise
             // authentication_error, which we surface. Never calling cb at all
             // (the old behaviour) left the SDK hanging silently forever.
             cb(token ?? '')
-          })
+          }).catch(() => cb(''))
         },
       })
 
       player.addListener('ready', ({ device_id }) => {
         if (cancelled) return
         deviceIdRef.current = device_id
+        clearTimeout(readinessTimer)
         setStatus('ready')
       })
       player.addListener('not_ready', () => {
+        if (cancelled) return
         deviceIdRef.current = null
+        setIsPlaying(false)
+        setStatus('connecting')
       })
       player.addListener('player_state_changed', (state) => {
-        if (cancelled || !state) return
+        if (cancelled) return
+        if (!state) { setIsPlaying(false); return }
+        if (!activeRef.current && !state.paused) { player.pause().catch(() => {}); return }
         setIsPlaying(!state.paused)
+        setPositionMs(state.position); setDurationMs(state.duration)
         const track = sdkStateToTrack(state)
         setCurrentTrackId(track?.id ?? null)
         setCurrentTrack(track)
@@ -267,34 +283,59 @@ export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState 
         })
       })
       player.addListener('account_error', () => {
+        if (cancelled) return
+        clearTimeout(readinessTimer)
+        setIsPlaying(false)
         setErrorMessage('Spotify playback needs a Premium account.')
         setStatus('error')
       })
       player.addListener('authentication_error', ({ message }) => {
-        clearTokens()
-        setHasSession(false)
-        setStatus('loggedOut')
-        setErrorMessage(message ? `Spotify sign-in failed: ${message}` : 'Spotify sign-in expired - reconnect.')
+        if (cancelled) return
+        clearTimeout(readinessTimer)
+        setIsPlaying(false)
+        const savedSession = Boolean(loadTokens())
+        if (!savedSession) setHasSession(false)
+        setStatus(savedSession ? 'error' : 'loggedOut')
+        setErrorMessage(savedSession
+          ? 'Spotify could not authenticate playback. Your login is saved; retry the connection to renew it.'
+          : message ? `Spotify sign-in failed: ${message}` : 'Spotify sign-in expired - reconnect.')
       })
       player.addListener('initialization_error', ({ message }) => {
+        if (cancelled) return
+        clearTimeout(readinessTimer)
         setErrorMessage(message)
         setStatus('error')
       })
       player.addListener('playback_error', ({ message }) => {
+        if (cancelled) return
         setErrorMessage(`Spotify playback error: ${message}`)
       })
 
-      player.connect()
+      readinessTimer = window.setTimeout(() => {
+        if (!cancelled) { setStatus('error'); setErrorMessage('Spotify did not connect. Check your connection and retry.') }
+      }, 15000)
+      player.connect().then(connected => {
+        if (!cancelled && !connected) { clearTimeout(readinessTimer); setStatus('error'); setErrorMessage('Spotify could not connect. Please retry.') }
+      }).catch(err => { if (!cancelled) { clearTimeout(readinessTimer); setStatus('error'); setErrorMessage(String(err)) } })
+      poll = window.setInterval(() => {
+        player.getCurrentState().then(state => {
+          if (cancelled) return
+          if (!state) { setIsPlaying(false); return }
+          if (!activeRef.current && !state.paused) { player.pause().catch(() => {}); return }
+          setPositionMs(state.position); setDurationMs(state.duration); setIsPlaying(!state.paused)
+        }).catch(() => {})
+      }, 1000)
       playerRef.current = player
-    })
+    }).catch(err => { if (!cancelled) { setErrorMessage(err instanceof Error ? err.message : String(err)); setStatus('error') } })
 
     return () => {
       cancelled = true
+      clearInterval(poll); clearTimeout(readinessTimer)
       playerRef.current?.disconnect()
       playerRef.current = null
       deviceIdRef.current = null
     }
-  }, [hasSession])
+  }, [hasSession, retryKey])
 
   // Fetch the playlist's name + track list once we're ready and a playlist
   // is configured — independent of playback so the song list can show up
@@ -362,10 +403,12 @@ export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState 
         // device briefly isn't registered did nothing with zero feedback,
         // which is indistinguishable from a real bug.
         setErrorMessage('Not connected to Spotify playback yet - try again in a moment.')
-        playerRef.current?.connect()
+        playerRef.current?.connect().catch(err => setErrorMessage(String(err)))
         return
       }
       setErrorMessage(null)
+      // Unlock audio synchronously within the user's gesture (important on iOS).
+      playerRef.current?.activateElement().catch(err => setErrorMessage(String(err)))
       getValidAccessToken().then((token) => {
         if (!token) {
           setErrorMessage('Spotify session expired - please reconnect.')
@@ -377,13 +420,14 @@ export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState 
             // long-open tab can hold a device_id the server has forgotten.
             // Re-register rather than dead-ending the user.
             deviceIdRef.current = null
-            playerRef.current?.connect()
+            setStatus('connecting')
+            playerRef.current?.connect().catch(err => setErrorMessage(String(err)))
             setErrorMessage('Playback device had gone idle - reconnecting it, press play again in a moment.')
             return
           }
           setErrorMessage(err instanceof Error ? err.message : String(err))
         })
-      })
+      }).catch(err => setErrorMessage(err instanceof Error ? err.message : String(err)))
     },
     [],
   )
@@ -438,6 +482,16 @@ export function useSpotifyPlayer(playlistId: string | null): SpotifyPlayerState 
     currentTrackId,
     currentTrack,
     isPlaying,
+    positionMs, durationMs, volume, pause,
+    seek: ms => { playerRef.current?.seek(Math.max(0, Math.min(ms, durationMs))).catch(err => setErrorMessage(String(err))) },
+    setVolume: value => { const v = Math.max(0, Math.min(100, value)); volumeRef.current = v; setVolumeState(v); playerRef.current?.setVolume(v / 100).catch(err => setErrorMessage(String(err))) },
+    retry: () => {
+      setErrorMessage(null); setStatus('connecting')
+      getValidAccessToken(true).then(token => {
+        if (!token) { setHasSession(false); setStatus('loggedOut'); return }
+        setHasSession(true); setRetryKey(n => n + 1)
+      }).catch(error => { setStatus('error'); setErrorMessage(error instanceof Error ? error.message : String(error)) })
+    },
     login,
     playTrack,
     playFromStart,

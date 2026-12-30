@@ -29,16 +29,24 @@ in vec2 v_uv;
 out vec4 outColor;
 
 uniform vec2  u_resolution;
+uniform vec2  u_frameCenter;
 uniform float u_time;
 uniform float u_sunElevation;   // radians, -PI/2..PI/2 — drives extinction/colour only
 uniform float u_sunX;           // 0..1 screen fraction — MUST match the SVG sun's real x
 uniform float u_sunY;           // 0..1 screen fraction — MUST match the SVG sun's real y
-uniform float u_wind;           // 0..1
-uniform float u_haze;           // 0..1
+  uniform float u_wind;           // 0..1
+  uniform float u_haze;           // 0..1
+  uniform float u_rain;           // 0..1 — roughens water and softens reflection
+  uniform float u_fog;            // 0..1 — hides distant reflection
 uniform float u_horizon;        // uv.y of the horizon line
 uniform float u_showSunDisc;    // 0..1 — 0 in hybrid mode, see header note
 uniform float u_mieStrength;    // 0..1 — dimmed in hybrid mode
 uniform sampler2D u_terrainProfile; // 1D (Nx1) — rgb = reflected colour, a = ridge v
+uniform float u_moonX;
+uniform float u_moonY;
+uniform float u_moonStrength;
+uniform float u_directLight;
+uniform float u_cloudCover;
 
 const float PI = 3.14159265359;
 
@@ -48,7 +56,7 @@ const float PI = 3.14159265359;
 const vec3 BETA_R = vec3(5.5, 13.0, 22.4);
 
 vec3 getViewDir(vec2 uv) {
-  float aspect = u_resolution.x / u_resolution.y;
+  float aspect = 1600.0 / 900.0;
   float fovY = radians(70.0);
   float horizonNdcY = (u_horizon - 0.5) * 2.0;
   float ndcX = (uv.x - 0.5) * 2.0;
@@ -94,10 +102,12 @@ vec3 atmosphere(vec3 dir, vec3 sunDir, float sunElevSin, float haze, out vec3 su
   float mieBoost = mix(14.0, 2.0, smoothstep(-0.2, 0.4, sunHeight));
   vec3 mieColor = extinctionSun * mieShape * mieBoost * u_mieStrength;
 
-  float nightAmt = smoothstep(0.05, -0.35, sunElevSin);
+  float nightAmt = 1.0 - smoothstep(-0.35, 0.05, sunElevSin);
   vec3 nightColor = vec3(0.012, 0.016, 0.03) * (0.3 + 0.7 * (1.0 - dir.y * 0.5));
 
   vec3 color = mix(rayleighColor + mieColor, nightColor, nightAmt);
+  vec3 overcast = mix(vec3(0.20, 0.25, 0.30), nightColor, nightAmt);
+  color = mix(color, overcast, pow(u_cloudCover, 1.4) * 0.88);
 
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
   color = mix(color, vec3(luma) * 1.15 + 0.02, haze * 0.6);
@@ -112,7 +122,7 @@ vec3 atmosphere(vec3 dir, vec3 sunDir, float sunElevSin, float haze, out vec3 su
   return color + sunDisc;
 }
 
-vec3 waveNormal(vec2 p, float time, float wind) {
+vec3 waveNormal(vec2 p, float time, float wind, float rain) {
   vec2 dirs[4];
   dirs[0] = normalize(vec2(1.0, 0.15));
   dirs[1] = normalize(vec2(-0.6, 0.4));
@@ -139,6 +149,13 @@ vec3 waveNormal(vec2 p, float time, float wind) {
     dHdx += c * dirs[i].x;
     dHdz += c * dirs[i].y;
   }
+  // Raindrops add a fine, fast ripple layer without turning the lake into
+  // noisy static. Its amplitude is deliberately small; the broad wind waves
+  // should remain the primary shape cue.
+  float rainPhase = dot(p, normalize(vec2(1.7, -2.3))) * 7.0 + time * 3.4;
+  float rainSlope = cos(rainPhase) * rain * 0.12;
+  dHdx += rainSlope * 1.7;
+  dHdz -= rainSlope * 2.3;
   return normalize(vec3(-dHdx, 1.0, -dHdz));
 }
 
@@ -148,6 +165,11 @@ vec3 tonemapReinhard(vec3 c) {
 
 void main() {
   vec2 uv = v_uv;
+  // Match SVG/R3F cover framing instead of stretching the optical scene.
+  float viewportAspect = u_resolution.x / max(u_resolution.y, 1.0);
+  float designAspect = 1600.0 / 900.0;
+  if (viewportAspect > designAspect) uv.y = u_frameCenter.y + (uv.y - 0.5) * designAspect / viewportAspect;
+  else uv.x = u_frameCenter.x + (uv.x - 0.5) * viewportAspect / designAspect;
   vec3 dir = getViewDir(uv);
 
   float sunElevSin = sin(u_sunElevation);
@@ -177,7 +199,7 @@ void main() {
 
   float distFade = 1.0 - smoothstep(40.0, 240.0, t);
 
-  vec3 n = waveNormal(worldP, u_time, u_wind);
+  vec3 n = waveNormal(worldP, u_time, clamp(u_wind, 0.0, 1.0), clamp(u_rain, 0.0, 1.0));
   n = normalize(mix(vec3(0.0, 1.0, 0.0), n, distFade));
 
   // The reflected 3D ray still drives the specular glitter lobe below (a
@@ -191,7 +213,9 @@ void main() {
   vec3 reflSky = atmosphere(reflectedDir, sunDir, sunElevSin, u_haze, sunColor);
 
   float wobble = (n.x + n.z) * 0.018 * mix(0.4, 1.0, clamp(u_wind * 2.0, 0.0, 1.0));
-  float mirroredV = u_horizon - (u_horizon - uv.y) * (1.0 + 0.015 * distFade);
+  // Mirror ABOVE the shoreline. Subtracting here sampled below the lake,
+  // so the terrain reflection could never intersect its silhouette.
+  float mirroredV = u_horizon + (u_horizon - uv.y) * (1.0 + 0.015 * distFade);
   float sampleU = clamp(uv.x + wobble, 0.0, 1.0);
   vec4 profile = texture(u_terrainProfile, vec2(sampleU, 0.5));
   // A binary switch here reads as a flat, hard-edged rectangle wherever a
@@ -200,31 +224,43 @@ void main() {
   // a narrow band instead so the transition matches the water's own soft,
   // wave-broken character rather than looking like a sticker.
   float edgeSoftness = 0.012;
-  float terrainAmt = smoothstep(profile.a - edgeSoftness, profile.a + edgeSoftness, mirroredV);
-  reflSky = mix(reflSky, profile.rgb, terrainAmt);
+  float terrainAmt = 1.0 - smoothstep(profile.a - edgeSoftness, profile.a + edgeSoftness, mirroredV);
+  vec3 terrainLinear = mix(profile.rgb / 12.92, pow((profile.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), profile.rgb));
+  reflSky = mix(reflSky, terrainLinear, terrainAmt);
 
   float cosTheta = clamp(dot(-dir, n), 0.0, 1.0);
   float F0 = 0.02;
   float fresnel = F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
 
-  float nightAmt = smoothstep(0.05, -0.35, sunElevSin);
+  float nightAmt = 1.0 - smoothstep(-0.35, 0.05, sunElevSin);
   vec3 waterBody = mix(vec3(0.02, 0.07, 0.10), vec3(0.10, 0.14, 0.14), clamp(sunElevSin * 0.5 + 0.5, 0.0, 1.0));
   waterBody = mix(waterBody, vec3(0.01, 0.012, 0.02), nightAmt);
 
-  vec3 water = mix(waterBody, reflSky, fresnel);
+  // Keep reflected sky legible without letting the sun's HDR colour wash the
+  // whole lake into a white stripe on bright, low-wind scenes.
+  float reflectionVisibility = clamp((1.0 - u_rain * 0.72) * (1.0 - u_fog * 0.58) * 0.84, 0.0, 1.0);
+  vec3 water = mix(waterBody, reflSky, fresnel * reflectionVisibility);
 
   // ---- specular sun glitter (Cox-Munk-ish) ----
   vec3 viewFromSurface = -dir;
-  vec3 halfV = normalize(sunDir + viewFromSurface);
+  vec3 moonDir = getViewDir(vec2(u_moonX, u_moonY));
+  vec3 keyDir = normalize(mix(sunDir, moonDir, nightAmt));
+  vec3 halfV = normalize(keyDir + viewFromSurface);
   float nh = max(dot(n, halfV), 0.0);
 
   float variance = mix(0.006, 0.35, u_wind);
   float shininess = mix(4200.0, 55.0, u_wind);
   float spec = pow(nh, shininess);
   float peakDim = mix(1.0, 0.12, u_wind);
-  float glitterHDR = spec * peakDim * (60.0 + 260.0 * (1.0 - nightAmt)) / (variance * 8.0 + 1.0);
+  // This is intentionally restrained: the atmosphere shader is HDR, so the
+  // old multiplier could produce a blown-out, camera-centred patch at the
+  // bottom of the frame rather than a readable path of reflected light.
+  float glitterHDR = spec * peakDim * (60.0 + 260.0 * (1.0 - nightAmt)) * 0.52 / (variance * 8.0 + 1.0);
 
-  vec3 glitter = sunColor * glitterHDR * (1.0 - nightAmt * 0.85);
+  float sunGate = smoothstep(0.0, 0.10, sunElevSin);
+  float keyStrength = mix(sunGate, u_moonStrength * 0.12, nightAmt) * u_directLight;
+  vec3 keyColor = mix(sunColor, vec3(0.62, 0.75, 1.0), nightAmt);
+  vec3 glitter = keyColor * glitterHDR * keyStrength * (1.0 - u_rain * 0.55) * (1.0 - u_fog * 0.35);
 
   water += glitter;
 

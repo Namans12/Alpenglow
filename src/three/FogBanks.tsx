@@ -4,9 +4,10 @@ import * as THREE from 'three'
 import { lerpHex, type ScenePalette } from '../core/palette'
 import { toWorld } from './coords'
 import { FOG_BANKS, fogDriftX, type FogBankDef } from './fogPlacement'
+import { useWindClock } from './useWindClock'
 
 /** A soft radial-alpha disc stretched by plane scale into each bank's ellipse
- *  — the same "generate once, scale per-instance" trick CloudBillboards uses,
+ *  — the same "generate once, scale per-instance" trick CloudVolume uses,
  *  so a flat plane reads as a hazy drifting mass instead of a hard-edged card. */
 function useSoftDiscTexture(): THREE.Texture {
   const texture = useMemo(() => {
@@ -41,11 +42,12 @@ function Bank({
   opacity: number
 }) {
   const ref = useRef<THREE.Mesh>(null)
+  const clock = useWindClock()
 
-  useFrame((state) => {
+  useFrame(() => {
     const mesh = ref.current
     if (!mesh) return
-    const drift = fogDriftX(bank, state.clock.getElapsedTime())
+    const drift = fogDriftX(bank, clock.elapsed) * clock.windDirX
     const [wx, wy, wz] = toWorld(bank.x + drift, bank.y, bank.z)
     mesh.position.set(wx, wy, wz)
   })

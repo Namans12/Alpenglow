@@ -20,12 +20,13 @@ const RAY_Z = -270
 
 const RAYS = buildGodrayShafts(4801)
 
-/** Bakes the SVG version's rtl-godray-fade radial gradient stops into a 1D
- *  strip: bright near the sun (V=1), fading to nothing at the ray's far end
- *  (V=0). Shared by every shaft — only the UV mapping differs per ray. */
+/** Bakes a two-dimensional volumetric falloff. The old 8px strip only faded
+ * along the ray, leaving both side edges perfectly hard; in fog that exposed
+ * every triangle in the fan. A broad feather across U makes the shafts read
+ * as overlapping volumes of illuminated air instead of translucent SVGs. */
 function useFadeTexture(): THREE.Texture {
   const texture = useMemo(() => {
-    const w = 8
+    const w = 128
     const h = 256
     const canvas = document.createElement('canvas')
     canvas.width = w
@@ -39,7 +40,21 @@ function useFadeTexture(): THREE.Texture {
     grad.addColorStop(1, 'rgba(255,255,255,0)')
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, w, h)
+    ctx.globalCompositeOperation = 'destination-in'
+    const edge = ctx.createLinearGradient(0, 0, w, 0)
+    edge.addColorStop(0, 'rgba(255,255,255,0)')
+    edge.addColorStop(0.18, 'rgba(255,255,255,0.16)')
+    edge.addColorStop(0.43, 'rgba(255,255,255,0.9)')
+    edge.addColorStop(0.5, 'rgba(255,255,255,1)')
+    edge.addColorStop(0.57, 'rgba(255,255,255,0.9)')
+    edge.addColorStop(0.82, 'rgba(255,255,255,0.16)')
+    edge.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = edge
+    ctx.fillRect(0, 0, w, h)
     const tex = new THREE.CanvasTexture(canvas)
+    tex.minFilter = THREE.LinearFilter
+    tex.magFilter = THREE.LinearFilter
+    tex.generateMipmaps = false
     tex.needsUpdate = true
     return tex
   }, [])
@@ -63,7 +78,7 @@ function Shaft({
   groupOpacity: number
 }) {
   const geometry = useMemo(() => {
-    const halfW = shaft.length * Math.tan(shaft.halfWidthDeg * DEG2RAD)
+    const halfW = shaft.length * Math.tan(shaft.halfWidthDeg * DEG2RAD) * 0.62
     const a = shaft.angle * DEG2RAD
     const cosA = Math.cos(a)
     const sinA = Math.sin(a)
@@ -141,7 +156,9 @@ export function GodrayShafts({ optics, palette, sunX, sunY }: GodrayShaftsProps)
   const strength = optics.godray
   if (strength < 0.03) return null
 
-  const groupOpacity = strength * 0.28
+  // Several feathered shafts overlap, so a restrained per-shaft opacity is
+  // enough to reveal the beam without bleaching the entire fog bank.
+  const groupOpacity = strength * 0.15
   const color = lerpHex(palette.glowCore, palette.glowEdge, 0.3)
   const originX = sunX * CANVAS_W
   const originY = sunY * CANVAS_H

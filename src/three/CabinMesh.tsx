@@ -5,6 +5,8 @@ import { mulberry32 } from '../core/prng'
 import { bankY } from '../layers/geometry'
 import { ChimneySmoke } from './ChimneySmoke'
 import { toWorld } from './coords'
+import { CabinWindow } from './CabinWindow'
+import type { WeatherState } from '../core/weather'
 
 const DEG2RAD = Math.PI / 180
 
@@ -22,7 +24,7 @@ const OVERHANG = 14
 // perfectly front-on), we yaw the cabin's own geometry a few degrees. That
 // reveals a genuine side face with its own real normal, lit independently
 // from the front wall by whatever direction the sun/moon actually is.
-const YAW_DEG = 16
+const YAW_DEG = -22
 
 // Same footprint House.tsx (the SVG cabin) uses, and the same fix: bankY()
 // slopes downward across the cabin's ~250px width, so anchoring at a single
@@ -37,24 +39,18 @@ const CABIN_Y = bankY(CABIN_X + CABIN_RIGHT_EXTENT) + 12
 /** A real hip roof over a rectangular footprint: 4 triangular faces meeting
  *  at a single apex, corners pulled out by `overhang` past the wall footprint. */
 function buildHipRoofGeometry(width: number, depth: number, rise: number, overhang: number) {
-  const apex: [number, number, number] = [width / 2, rise, depth / 2]
-  const corners: Array<[number, number, number]> = [
-    [-overhang, 0, -overhang],
-    [width + overhang, 0, -overhang],
-    [width + overhang, 0, depth + overhang],
-    [-overhang, 0, depth + overhang],
-  ]
+  const ridgeL = [-overhang, rise, depth / 2]
+  const ridgeR = [width + overhang, rise, depth / 2]
   const positions: number[] = []
   const uvs: number[] = []
   // A cheap top-down planar projection (u = x/width, v = z/depth), not a
   // true per-slope unwrap — the slanted faces get some stretch, but it's
   // enough to carry a shingle-course texture without a visible seam at the
   // hips, which is all a texture this subtle needs.
-  for (let i = 0; i < 4; i++) {
-    const a = corners[i]
-    const b = corners[(i + 1) % 4]
-    positions.push(...a, ...b, ...apex)
-    uvs.push(a[0] / width, a[2] / depth, b[0] / width, b[2] / depth, apex[0] / width, apex[2] / depth)
+  for (const z of [-overhang, depth + overhang]) {
+    const a = [-overhang, 0, z], b = [width + overhang, 0, z]
+    positions.push(...a, ...b, ...ridgeL, ...b, ...ridgeR, ...ridgeL)
+    uvs.push(0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1)
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -76,7 +72,7 @@ function buildHipRoofGeometry(width: number, depth: number, rise: number, overha
  */
 function useLogWallTexture(): THREE.Texture {
   const texture = useMemo(() => {
-    const size = 64
+    const size = 256
     const canvas = document.createElement('canvas')
     canvas.width = size
     canvas.height = size
@@ -91,20 +87,52 @@ function useLogWallTexture(): THREE.Texture {
     ctx.moveTo(0, size - 2)
     ctx.lineTo(size, size - 2)
     ctx.stroke()
-    // Faint vertical grain streaks, seeded so they're stable across renders.
+    // Grain follows the length of the horizontal timber courses.
     ctx.strokeStyle = 'rgba(0,0,0,0.1)'
     ctx.lineWidth = 1
-    for (let x = 4; x < size; x += 6) {
+    for (let y = 2; y < size; y += 3) {
       ctx.beginPath()
-      ctx.moveTo(x, 0)
-      ctx.lineTo(x + (rand() - 0.5) * 3, size)
+      ctx.moveTo(0, y)
+      ctx.bezierCurveTo(size * 0.3, y + rand() * 12, size * 0.7, y - rand() * 12, size, y)
       ctx.stroke()
+    }
+    for (let i=0;i<7;i++) {
+      const x=rand()*size,y=rand()*size
+      ctx.strokeStyle='rgba(60,35,15,0.22)'
+      for(let ring=1;ring<4;ring++){ctx.beginPath();ctx.ellipse(x,y,ring*7,ring*1.8,0,0,Math.PI*2);ctx.stroke()}
     }
     const tex = new THREE.CanvasTexture(canvas)
     tex.wrapS = THREE.RepeatWrapping
     tex.wrapT = THREE.RepeatWrapping
-    tex.repeat.set(6, 3)
+    tex.repeat.set(2, 9)
     tex.needsUpdate = true
+    return tex
+  }, [])
+  useEffect(() => () => texture.dispose(), [texture])
+  return texture
+}
+
+function useMasonryTexture(): THREE.Texture {
+  const texture = useMemo(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 128
+    const ctx = canvas.getContext('2d')!
+    const random = mulberry32(5107)
+    ctx.fillStyle = '#606060'; ctx.fillRect(0, 0, 128, 128)
+    for (let row = 0; row < 8; row++) {
+      for (let column = -1; column < 5; column++) {
+        const x = column * 32 + (row % 2) * 16
+        const shade = 158 + Math.floor(random() * 68)
+        ctx.fillStyle = `rgb(${shade},${shade},${shade})`
+        ctx.fillRect(x + 1, row * 16 + 1, 30, 14)
+        for (let grain = 0; grain < 35; grain++) {
+          ctx.fillStyle = random() > 0.5 ? '#888888' : '#e0e0e0'
+          ctx.fillRect(x + 2 + random() * 28, row * 16 + 2 + random() * 12, 1, 1)
+        }
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping
     return tex
   }, [])
   useEffect(() => () => texture.dispose(), [texture])
@@ -174,10 +202,14 @@ export function CabinMesh({
   palette,
   windowsLit,
   snowCover = 0,
+  wetness = 0,
+  weather = { cloudDensity: 0, rainIntensity: wetness, windSpeed: 0, storm: false },
 }: {
   palette: ScenePalette
   windowsLit: boolean
   snowCover?: number
+  wetness?: number
+  weather?: WeatherState
 }) {
   // These used to end in `shadeHex(..., 0.35 + 0.65 * palette.lightIntensity)`
   // — manually darkening the wall/roof/stone toward black as lightIntensity
@@ -204,9 +236,44 @@ export function CabinMesh({
     () => buildHipRoofGeometry(WIDTH, DEPTH, ROOF_RISE, OVERHANG),
     [],
   )
+  const gableGeo = useMemo(() => {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0, 0, 0, 0, DEPTH, 0, ROOF_RISE, DEPTH / 2,
+      WIDTH, 0, 0, WIDTH, ROOF_RISE, DEPTH / 2, WIDTH, 0, DEPTH,
+    ], 3))
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0,1,0,0.5,1,0,0,0.5,1,1,0], 2))
+    geo.computeVertexNormals()
+    return geo
+  }, [])
+  useEffect(() => () => gableGeo.dispose(), [gableGeo])
   useEffect(() => () => roofGeo.dispose(), [roofGeo])
   const wallTexture = useLogWallTexture()
   const roofTexture = useShingleTexture()
+  const masonryTexture = useMasonryTexture()
+  const frontWall = useMemo(() => {
+    const shape = new THREE.Shape()
+    shape.moveTo(0,0); shape.lineTo(WIDTH,0); shape.lineTo(WIDTH,WALL_H); shape.lineTo(0,WALL_H); shape.closePath()
+    for (const x of [70,128]) {
+      const hole = new THREE.Path()
+      const y = WALL_H * 0.58
+      hole.moveTo(x-13,y-11); hole.lineTo(x-13,y+11); hole.lineTo(x+13,y+11); hole.lineTo(x+13,y-11); hole.closePath()
+      shape.holes.push(hole)
+    }
+    const geo=new THREE.ExtrudeGeometry(shape,{depth:4,bevelEnabled:false})
+    const uv=geo.getAttribute('uv'); for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)/WIDTH,uv.getY(i)/WALL_H)
+    return geo
+  }, [])
+  const sideWall = useMemo(() => {
+    const shape = new THREE.Shape()
+    shape.moveTo(0,0); shape.lineTo(DEPTH,0); shape.lineTo(DEPTH,WALL_H); shape.lineTo(0,WALL_H); shape.closePath()
+    const x=DEPTH*0.28,y=WALL_H*0.6,hole=new THREE.Path()
+    hole.moveTo(x-8,y-9);hole.lineTo(x-8,y+9);hole.lineTo(x+8,y+9);hole.lineTo(x+8,y-9);hole.closePath();shape.holes.push(hole)
+    const geo=new THREE.ExtrudeGeometry(shape,{depth:4,bevelEnabled:false})
+    const uv=geo.getAttribute('uv'); for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)/DEPTH,uv.getY(i)/WALL_H)
+    return geo
+  }, [])
+  useEffect(() => () => { frontWall.dispose(); sideWall.dispose() }, [frontWall,sideWall])
 
   // z=170: closer to the camera than every forest row (the nearest, NEAR_ROW,
   // sits at 110 — see ForestInstances.tsx) so the cabin — the frontmost prop
@@ -214,28 +281,31 @@ export function CabinMesh({
   // in front of it. Was 0 (behind the mid/near rows) until real depth
   // testing exposed a tree poking in front of the roof.
   const anchor = toWorld(CABIN_X, CABIN_Y, 170)
-  const windowEmissive = windowsLit ? '#ffcf7a' : '#000000'
-  const windowEmissiveIntensity = windowsLit ? 1.6 : 0
 
   return (
     <group position={anchor} rotation={[0, YAW_DEG * DEG2RAD, 0]}>
       {/* walls */}
-      <mesh position={[WIDTH / 2, WALL_H / 2, DEPTH / 2]} castShadow receiveShadow>
-        <boxGeometry args={[WIDTH, WALL_H, DEPTH]} />
-        <meshStandardMaterial color={wallColor} map={wallTexture} roughness={0.82} metalness={0.02} />
+      <mesh geometry={frontWall} position={[0,0,DEPTH-4]} castShadow receiveShadow>
+        <meshStandardMaterial color={lerpHex(wallColor, '#30251c', wetness * 0.25)} map={wallTexture} bumpMap={wallTexture} bumpScale={0.65} roughness={0.82 - wetness * 0.25} />
       </mesh>
 
       {/* hip roof */}
+      <mesh position={[0, WALL_H, 0]} geometry={gableGeo} castShadow receiveShadow><meshStandardMaterial color={wallColor} map={wallTexture} bumpMap={wallTexture} bumpScale={0.5} roughness={0.9} side={THREE.DoubleSide} /></mesh>
       <mesh position={[0, WALL_H, 0]} geometry={roofGeo} castShadow receiveShadow>
-        <meshStandardMaterial color={roofColor} map={roofTexture} roughness={0.65} side={THREE.DoubleSide} />
+        <meshStandardMaterial color={roofColor} map={roofTexture} bumpMap={roofTexture} bumpScale={0.9} roughness={0.85 - wetness * 0.55} side={THREE.DoubleSide} />
       </mesh>
-      {snow > 0.15 && (
-        <mesh position={[0, WALL_H + 1.5, 0]} geometry={roofGeo} scale={0.55}>
+      <mesh geometry={sideWall} position={[WIDTH-4,0,DEPTH]} rotation={[0,Math.PI/2,0]} castShadow receiveShadow><meshStandardMaterial color={wallColor} map={wallTexture} bumpMap={wallTexture} bumpScale={0.65} roughness={0.82-wetness*0.25} /></mesh>
+      <mesh position={[2,WALL_H/2,DEPTH/2]} castShadow receiveShadow><boxGeometry args={[4,WALL_H,DEPTH]} /><meshStandardMaterial color={wallColor} map={wallTexture} roughness={0.85} /></mesh>
+      <mesh position={[WIDTH/2,WALL_H/2,2]} castShadow><boxGeometry args={[WIDTH,WALL_H,4]} /><meshStandardMaterial color={wallColor} map={wallTexture} roughness={0.85} /></mesh>
+      <mesh position={[WIDTH / 2, WALL_H - 1, DEPTH + OVERHANG]} castShadow><boxGeometry args={[WIDTH + OVERHANG * 2, 5, 4]} /><meshStandardMaterial color={trimColor} /></mesh>
+      <mesh position={[WIDTH / 2, WALL_H + ROOF_RISE, DEPTH / 2]} castShadow><boxGeometry args={[WIDTH + OVERHANG * 2 + 3, 3, 5]} /><meshStandardMaterial color={roofColor} /></mesh>
+      {snow > 0 && (
+        <mesh position={[0, WALL_H + 1.5, 0]} geometry={roofGeo}>
           <meshStandardMaterial
             color={snowColor}
             roughness={0.75}
             transparent
-            opacity={0.5 + snow * 0.4}
+            opacity={snow * 0.9}
             side={THREE.DoubleSide}
           />
         </mesh>
@@ -244,7 +314,7 @@ export function CabinMesh({
       {/* chimney */}
       <mesh position={[WIDTH * 0.68, WALL_H + ROOF_RISE * 0.55 + 24, DEPTH * 0.35]} castShadow>
         <boxGeometry args={[18, 60, 18]} />
-        <meshStandardMaterial color={stoneColor} roughness={0.9} />
+        <meshStandardMaterial color={stoneColor} map={masonryTexture} bumpMap={masonryTexture} bumpScale={0.45} roughness={0.94 - wetness * 0.2} />
       </mesh>
       {/* smoke, rising from the chimney's open top (center Y + half its 60
           height) — nested in this same rotated/anchored group so it inherits
@@ -256,41 +326,51 @@ export function CabinMesh({
       />
 
       {/* front windows, embedded just proud of the front wall face (z = DEPTH) */}
-      {[38, 96].map((wx) => (
-        <mesh key={wx} position={[wx, WALL_H * 0.58, DEPTH + 0.6]}>
-          <planeGeometry args={[26, 22]} />
-          <meshPhysicalMaterial
-            color="#28405a"
-            roughness={0.08}
-            metalness={0.1}
-            clearcoat={1}
-            clearcoatRoughness={0.1}
-            reflectivity={0.9}
-            emissive={windowEmissive}
-            emissiveIntensity={windowEmissiveIntensity}
-          />
-        </mesh>
+      {[70, 128].map((wx) => (
+        <group key={wx} position={[wx, WALL_H * 0.58, DEPTH + 0.6]}><CabinWindow width={26} height={22} lit={windowsLit} weather={weather} /></group>
       ))}
-      {/* side window, on the true side face (x = 0) */}
-      <mesh position={[-0.6, WALL_H * 0.6, DEPTH * 0.72]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[16, 18]} />
-        <meshPhysicalMaterial
-          color="#28405a"
-          roughness={0.08}
-          metalness={0.1}
-          clearcoat={1}
-          clearcoatRoughness={0.1}
-          reflectivity={0.9}
-          emissive={windowEmissive}
-          emissiveIntensity={windowEmissiveIntensity * 0.8}
-        />
-      </mesh>
+      {/* Side glazing faces outward from the visible right wall. */}
+      <group position={[WIDTH+0.6,WALL_H*0.6,DEPTH*0.72]} rotation={[0,Math.PI/2,0]}>
+        <CabinWindow width={16} height={18} lit={windowsLit} weather={weather} />
+        {[-10,10].map(x=><mesh key={x} position={[x,0,1]} castShadow><boxGeometry args={[3,24,3]}/><meshStandardMaterial color={trimColor}/></mesh>)}
+        {[-11,11].map(y=><mesh key={y} position={[0,y,1]} castShadow><boxGeometry args={[23,3,3]}/><meshStandardMaterial color={trimColor}/></mesh>)}
+        <mesh position={[0,0,1]}><boxGeometry args={[1.2,18,2]}/><meshStandardMaterial color={trimColor}/></mesh>
+      </group>
 
+      {/* Frames and sills project from the wall and cast actual shadows. */}
+      {[70, 128].map((wx) => (
+        <group key={`frame-${wx}`} position={[wx, WALL_H * 0.58, DEPTH + 2]}>
+          {[-15, 15].map((x) => <mesh key={x} position={[x, 0, 0]} castShadow><boxGeometry args={[3, 28, 4]} /><meshStandardMaterial color={trimColor} /></mesh>)}
+          {[-13, 13].map((y) => <mesh key={y} position={[0, y, 0]} castShadow><boxGeometry args={[33, 3, 4]} /><meshStandardMaterial color={trimColor} /></mesh>)}
+          <mesh><boxGeometry args={[1.5, 23, 2]} /><meshStandardMaterial color={trimColor} /></mesh>
+          <mesh><boxGeometry args={[27, 1.5, 2]} /><meshStandardMaterial color={trimColor} /></mesh>
+          <mesh position={[0, -15, 2]} castShadow><boxGeometry args={[37, 3, 9]} /><meshStandardMaterial color={snow > 0.3 ? snowColor : trimColor} /></mesh>
+        </group>
+      ))}
+      <mesh position={[WIDTH / 2, 2, DEPTH / 2]} receiveShadow castShadow><boxGeometry args={[WIDTH + 10, 8, DEPTH + 10]} /><meshStandardMaterial color={stoneColor} map={masonryTexture} bumpMap={masonryTexture} bumpScale={0.35} roughness={0.95} /></mesh>
+      <mesh position={[WIDTH * 0.14, 2, DEPTH + 10]} receiveShadow><boxGeometry args={[36, 4, 20]} /><meshStandardMaterial color={stoneColor} /></mesh>
+      <mesh position={[WIDTH * 0.14 + 7, 20, DEPTH + 2]}><sphereGeometry args={[1.4, 8, 8]} /><meshStandardMaterial color="#bba177" metalness={0.7} roughness={0.3} /></mesh>
+      {/* Four cap rails leave a visible flue instead of sealing the chimney. */}
+      <group position={[WIDTH * 0.68, WALL_H + ROOF_RISE * 0.55 + 56, DEPTH * 0.35]}>
+        {[-10,10].map(x => <mesh key={`cap-x-${x}`} position={[x,0,0]} castShadow><boxGeometry args={[4,5,24]} /><meshStandardMaterial color={stoneColor} map={masonryTexture} /></mesh>)}
+        {[-10,10].map(z => <mesh key={`cap-z-${z}`} position={[0,0,z]} castShadow><boxGeometry args={[16,5,4]} /><meshStandardMaterial color={stoneColor} map={masonryTexture} /></mesh>)}
+        <mesh position={[0,-3,0]} rotation={[-Math.PI/2,0,0]}><planeGeometry args={[16,16]} /><meshStandardMaterial color="#181712" roughness={1} /></mesh>
+      </group>
+      {Array.from({length: 9}, (_, i) => {
+        const y=8+i*7.5
+        const left=y<40?36:0
+        const segments = y>WALL_H*0.58-12 && y<WALL_H*0.58+12 ? [[left,56],[84,114],[142,WIDTH]] : [[left,WIDTH]]
+        return segments.map(([a,b]) => <mesh key={`course-${i}-${a}`} position={[(a+b)/2,y,DEPTH+0.25]} castShadow><boxGeometry args={[b-a,1.2,1]} /><meshStandardMaterial color={wallColor} roughness={0.9} /></mesh>)
+      })}
       {/* door */}
-      <mesh position={[WIDTH * 0.14, WALL_H * 0.27, DEPTH + 0.6]}>
-        <planeGeometry args={[24, 40]} />
-        <meshStandardMaterial color={trimColor} roughness={0.85} />
-      </mesh>
+      <group position={[WIDTH * 0.14, 20, DEPTH + 1]}>
+        <mesh receiveShadow><boxGeometry args={[24,40,2]} /><meshStandardMaterial color="#503921" map={wallTexture} bumpMap={wallTexture} bumpScale={0.35} roughness={0.8-wetness*0.2} /></mesh>
+        {[-13,13].map(x=><mesh key={x} position={[x,1,1]} castShadow><boxGeometry args={[3,43,3]} /><meshStandardMaterial color={trimColor} /></mesh>)}
+        <mesh position={[0,22,1]} castShadow><boxGeometry args={[29,3,3]} /><meshStandardMaterial color={trimColor} /></mesh>
+        {[-10,10].map(y=><mesh key={y} position={[0,y,1.2]} receiveShadow><boxGeometry args={[17,14,0.8]} /><meshStandardMaterial color="#6e4b2c" map={wallTexture} bumpMap={wallTexture} bumpScale={0.25} roughness={0.85} /></mesh>)}
+      </group>
+      {/* End rafters follow the roof pitch and give its thin edge thickness. */}
+      {[-OVERHANG,WIDTH+OVERHANG].map(x => [-1,1].map(side => <mesh key={`rafter-${x}-${side}`} position={[x,WALL_H+ROOF_RISE/2,DEPTH/2+side*(DEPTH/2+OVERHANG)/2]} rotation={[side*Math.atan2(ROOF_RISE,DEPTH/2+OVERHANG),0,0]} castShadow><boxGeometry args={[3,3,Math.hypot(ROOF_RISE,DEPTH/2+OVERHANG)]} /><meshStandardMaterial color={trimColor} map={wallTexture} /></mesh>))}
     </group>
   )
 }

@@ -3,6 +3,7 @@ import { computeOptics, type OpticsState } from './optics'
 import { clamp, lerpHex, scenePalette, shadeHex, type ScenePalette } from './palette'
 import { clampLat, solarPosition } from './sun'
 import { weatherAt, type WeatherState } from './weather'
+import { directTransmission, horizonTransmission, normalizeWeather } from './lightTransport'
 
 export interface SceneConfig {
   latitude?: number
@@ -140,11 +141,11 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
   const latitude = clampLat(config.latitude ?? DEFAULT_LATITUDE)
   const sun = solarPosition(date, latitude)
   const moon = moonState(date, latitude)
-  const weather = config.weather ?? weatherAt(date)
+  const weather = normalizeWeather(config.weather ?? weatherAt(date))
   const sky = overcast(scenePalette(sun.elevationDeg), weather.cloudDensity)
 
   const darkness = clamp((-sun.elevationDeg - 3) / 9, 0, 1)
-  const starOpacity = darkness * (1 - weather.cloudDensity * 0.7)
+  const starOpacity = darkness * Math.pow(1 - weather.cloudDensity, 2) * Math.exp(-4 * (weather.fogDensity ?? 0))
 
   const sunScreen = toScreen(sun.hourAngleDeg, sun.elevationDeg)
   const moonScreen = toScreen(moon.hourAngleDeg, moon.elevationDeg)
@@ -160,12 +161,12 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
 
   // Whichever body is up lays a light column on the water. Clouds mute it,
   // and a fully overcast sky kills it entirely.
-  const cloudMute = clamp(1 - weather.cloudDensity * 1.1, 0, 1)
+  const cloudMute = directTransmission(weather)
   let glitter: Glitter | null = null
   if (sunVisible && sun.elevationDeg > -2) {
-    glitter = { x: sunScreen.x, strength: clamp(0.35 + glare * 0.65, 0, 1) * cloudMute, warm: true }
+    glitter = { x: sunScreen.x, strength: clamp(0.35 + glare * 0.65, 0, 1) * cloudMute * horizonTransmission(sun.elevationDeg), warm: true }
   } else if (moonVisible && moon.illumination > 0.15) {
-    glitter = { x: moonScreen.x, strength: 0.55 * moon.illumination * cloudMute, warm: false }
+    glitter = { x: moonScreen.x, strength: 0.55 * moon.illumination * cloudMute * horizonTransmission(moon.elevationDeg), warm: false }
   }
   if (glitter && glitter.strength < 0.05) glitter = null
 
@@ -180,7 +181,7 @@ export function computeScene(date: Date, config: SceneConfig = {}): SceneState {
   const lighting: LightingState = {
     keyX: clamp(keySource / 95, -1, 1),
     warmth: glare,
-    shadowStrength: clamp(sky.lightIntensity, 0, 1),
+    shadowStrength: clamp(sky.lightIntensity, 0, 1) * cloudMute,
     rimStrength: clamp(Math.max(glare, darkness * 0.35), 0, 1),
     night: darkness,
   }

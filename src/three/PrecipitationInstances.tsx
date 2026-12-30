@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { clamp } from '../core/palette'
 import type { WeatherState } from '../core/weather'
 import { toWorld } from './coords'
+import { useWindClock } from './useWindClock'
 import {
   buildHailField,
   buildRainField,
@@ -65,12 +66,13 @@ function RainField({
   useEffect(() => () => geo.dispose(), [geo])
   const ref = useRef<THREE.InstancedMesh>(null)
   const frozenY = useRef<number[]>([])
+  const clock = useWindClock()
+  const dummy = useMemo(() => new THREE.Object3D(), [])
 
-  useFrame((state) => {
+  useFrame(() => {
     const mesh = ref.current
     if (!mesh) return
-    const elapsed = state.clock.getElapsedTime()
-    const dummy = new THREE.Object3D()
+    const elapsed = clock.elapsed
     drops.forEach((d, i) => {
       let screenY: number
       if (reducedMotion) {
@@ -79,11 +81,15 @@ function RainField({
         const travel = elapsed * fallSpeed * d.speedMul
         screenY = ((d.phase * CANVAS_H + travel) % (CANVAS_H + 120)) - 60
       }
-      const z = PRECIP_Z_FAR + hashFor(d.x, 1) * (PRECIP_Z_NEAR - PRECIP_Z_FAR)
-      const [wx, wy, wz] = toWorld(d.x, screenY, z)
+      const depth = hashFor(d.x, 1)
+      const z = PRECIP_Z_FAR + depth * (PRECIP_Z_NEAR - PRECIP_Z_FAR)
+      // Trajectories follow the wind angle, not just their painted lean.
+      const screenX = ((d.x + screenY * Math.tan(slantDeg * DEG2RAD)) % CANVAS_W + CANVAS_W) % CANVAS_W
+      const [wx, wy, wz] = toWorld(screenX, screenY, z)
       dummy.position.set(wx, wy, wz)
       dummy.rotation.set(0, 0, slantDeg * DEG2RAD)
-      dummy.scale.set(1, streakLen, 1)
+      const width = 0.25 + depth * 0.55
+      dummy.scale.set(width, streakLen * d.len * (0.35 + depth * 0.65), width)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
     })
@@ -113,12 +119,13 @@ function SnowField({
   useEffect(() => () => geo.dispose(), [geo])
   const ref = useRef<THREE.InstancedMesh>(null)
   const frozen = useRef<Array<{ y: number; x: number }>>([])
+  const clock = useWindClock()
+  const dummy = useMemo(() => new THREE.Object3D(), [])
 
-  useFrame((state) => {
+  useFrame(() => {
     const mesh = ref.current
     if (!mesh) return
-    const elapsed = state.clock.getElapsedTime()
-    const dummy = new THREE.Object3D()
+    const elapsed = clock.elapsed
     flakes.forEach((f, i) => {
       let screenY: number
       let sway: number
@@ -162,12 +169,13 @@ function HailField({
   useEffect(() => () => geo.dispose(), [geo])
   const ref = useRef<THREE.InstancedMesh>(null)
   const frozenY = useRef<number[]>([])
+  const clock = useWindClock()
+  const dummy = useMemo(() => new THREE.Object3D(), [])
 
-  useFrame((state) => {
+  useFrame(() => {
     const mesh = ref.current
     if (!mesh) return
-    const elapsed = state.clock.getElapsedTime()
-    const dummy = new THREE.Object3D()
+    const elapsed = clock.elapsed
     stones.forEach((h, i) => {
       const screenY = reducedMotion
         ? (frozenY.current[i] ?? (frozenY.current[i] = h.phase * CANVAS_H))
@@ -195,10 +203,11 @@ function HailField({
  *  BOLTS) so a storm doesn't flash in perfect unison every time. */
 function LightningFlash() {
   const ref = useRef<THREE.Mesh>(null)
-  useFrame((state) => {
+  const clock = useWindClock()
+  useFrame(() => {
     const mesh = ref.current
     if (!mesh) return
-    const elapsed = state.clock.getElapsedTime()
+    const elapsed = clock.elapsed
     const a = lightningFlashOpacity(elapsed, 9, 0)
     const b = lightningFlashOpacity(elapsed, 11, 5.4)
     const material = mesh.material as THREE.MeshBasicMaterial
@@ -234,7 +243,6 @@ export function PrecipitationInstances({ weather }: PrecipitationInstancesProps)
   const windSpeed = clamp(weather.windSpeed, 0, 1)
   const dirX = weather.windDirX ?? -1
 
-  const isSnow = kind === 'snow' || kind === 'snowGrains'
   const isHail = kind === 'hail'
   const isDrizzle = kind === 'drizzle'
 
@@ -242,7 +250,7 @@ export function PrecipitationInstances({ weather }: PrecipitationInstancesProps)
   const snowField = useMemo(() => buildSnowField(773), [])
   const hailField = useMemo(() => buildHailField(551), [])
 
-  const rainCount = isSnow ? 0 : Math.round((isDrizzle ? clamp(0.55 + rainIntensity * 0.45, 0, 1) : rainIntensity) * rainField.length)
+  const rainCount = kind !== 'rain' && !isDrizzle ? 0 : Math.round((isDrizzle ? clamp(0.55 + rainIntensity * 0.45, 0, 1) : rainIntensity) * rainField.length)
   const snowCount = Math.round(snowIntensity * snowField.length)
   const hailCount = isHail ? Math.round(rainIntensity * hailField.length) : 0
 
@@ -259,7 +267,7 @@ export function PrecipitationInstances({ weather }: PrecipitationInstancesProps)
   const hailFallSpeed = 2200
 
   return (
-    <group>
+    <group userData={{ excludeFromWaterReflection: true }}>
       <RainField
         drops={activeRain}
         fallSpeed={rainFallSpeed}

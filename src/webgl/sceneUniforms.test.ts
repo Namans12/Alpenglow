@@ -12,6 +12,8 @@ describe('buildSceneUniforms', () => {
       sunY: 0.1,
       windSpeed: 0.4,
       hazeAmount: 0.2,
+      rainIntensity: 0.3,
+      fogAmount: 0.4,
       palette,
       windowsLit: false,
     })
@@ -50,6 +52,22 @@ describe('buildSceneUniforms', () => {
     })
     expect(u.wind).toBe(1)
     expect(u.haze).toBe(0)
+  })
+
+  it('clamps rain and fog into 0..1', () => {
+    const u = buildSceneUniforms({
+      sunElevationDeg: 10,
+      sunX: 0.5,
+      sunY: 0.3,
+      windSpeed: 0.2,
+      hazeAmount: 0.1,
+      rainIntensity: 2,
+      fogAmount: -1,
+      palette,
+      windowsLit: false,
+    })
+    expect(u.rain).toBe(1)
+    expect(u.fog).toBe(0)
   })
 
   it('derives the horizon from the shared LAKE_Y constant, flipped to y-up', () => {

@@ -10,6 +10,7 @@
 // GL/shader bug, not a hidden data-mapping bug.
 
 import { BLUR_FRAG_SRC, BRIGHT_FRAG_SRC, COMPOSITE_FRAG_SRC, SCENE_FRAG_SRC, VERT_SRC } from './shaders'
+import { sceneFrame } from '../core/framing'
 
 export interface RenderUniforms {
   timeSeconds: number
@@ -18,6 +19,13 @@ export interface RenderUniforms {
   sunY: number
   wind: number
   haze: number
+  rain: number
+  fog: number
+  moonX: number
+  moonY: number
+  moonStrength: number
+  directLight: number
+  cloudCover: number
   horizonV: number
   terrainProfile: Float32Array
   profileSamples: number
@@ -38,10 +46,11 @@ export class SkyWaterRenderer {
   private blurProg: WebGLProgram
   private compositeProg: WebGLProgram
 
-  private sceneU: UniformMap
-  private brightU: UniformMap
-  private blurU: UniformMap
-  private compU: UniformMap
+  private sceneU: UniformMap = {}
+  private brightU: UniformMap = {}
+  private blurU: UniformMap = {}
+  private compU: UniformMap = {}
+  private parallelCompile: { COMPLETION_STATUS_KHR: number } | null
 
   private vao: WebGLVertexArrayObject
 
@@ -74,6 +83,7 @@ export class SkyWaterRenderer {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false })
     if (!gl) throw new Error('WebGL2 context creation failed')
     this.gl = gl
+    this.parallelCompile = gl.getExtension('KHR_parallel_shader_compile')
 
     // Extensions are enabled PER CONTEXT, not globally: RGBA16F only becomes
     // colour-renderable in a given context once that context has actually
@@ -93,22 +103,46 @@ export class SkyWaterRenderer {
     this.blurProg = this.createProgram(VERT_SRC, BLUR_FRAG_SRC)
     this.compositeProg = this.createProgram(VERT_SRC, COMPOSITE_FRAG_SRC)
 
+    const vao = gl.createVertexArray()
+    if (!vao) throw new Error('createVertexArray failed')
+    this.vao = vao
+    gl.bindVertexArray(vao)
+    const profileTex = gl.createTexture()
+    if (!profileTex) throw new Error('createTexture (terrain profile) failed')
+    this.profileTex = profileTex
+  }
+
+  /** Defer link-status and uniform-location queries: both can synchronously
+   * wait for the driver and freeze the UI during cold shader compilation. */
+  whenReady(): Promise<void> {
+    const programs = [this.sceneProg,this.brightProg,this.blurProg,this.compositeProg]
+    return new Promise((resolve,reject) => {
+      const started=performance.now()
+      const check=()=>{
+        if(this.disposed){resolve();return}
+        if(this.parallelCompile && programs.some(program=>!this.gl.getProgramParameter(program,this.parallelCompile!.COMPLETION_STATUS_KHR))){
+          if(performance.now()-started>15000){reject(new Error('Shader compilation timed out'));return}
+          setTimeout(check,10);return
+        }
+        for(const program of programs)if(!this.gl.getProgramParameter(program,this.gl.LINK_STATUS)){
+          reject(new Error('Program link error: '+this.gl.getProgramInfoLog(program)));return
+        }
+        this.initializeUniforms();resolve()
+      }
+      check()
+    })
+  }
+
+  private initializeUniforms() {
     this.sceneU = this.uniformLocations(this.sceneProg, [
-      'u_resolution', 'u_time', 'u_sunElevation', 'u_sunX', 'u_sunY',
-      'u_wind', 'u_haze', 'u_horizon', 'u_showSunDisc', 'u_mieStrength', 'u_terrainProfile',
+      'u_resolution', 'u_frameCenter', 'u_time', 'u_sunElevation', 'u_sunX', 'u_sunY',
+      'u_wind', 'u_haze', 'u_rain', 'u_fog', 'u_horizon', 'u_showSunDisc', 'u_mieStrength', 'u_terrainProfile',
+      'u_moonX', 'u_moonY', 'u_moonStrength', 'u_directLight', 'u_cloudCover',
     ])
     this.brightU = this.uniformLocations(this.brightProg, ['u_tex', 'u_threshold'])
     this.blurU = this.uniformLocations(this.blurProg, ['u_tex', 'u_texelSize', 'u_direction'])
     this.compU = this.uniformLocations(this.compositeProg, ['u_scene', 'u_bloom', 'u_bloomStrength', 'u_exposure'])
 
-    const vao = gl.createVertexArray()
-    if (!vao) throw new Error('createVertexArray failed')
-    this.vao = vao
-    gl.bindVertexArray(vao)
-
-    const profileTex = gl.createTexture()
-    if (!profileTex) throw new Error('createTexture (terrain profile) failed')
-    this.profileTex = profileTex
   }
 
   private compileShader(type: number, src: string): WebGLShader {
@@ -117,7 +151,7 @@ export class SkyWaterRenderer {
     if (!sh) throw new Error('createShader failed')
     gl.shaderSource(sh, src)
     gl.compileShader(sh)
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    if (!this.parallelCompile && !gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(sh)
       gl.deleteShader(sh)
       throw new Error('Shader compile error: ' + log)
@@ -134,10 +168,12 @@ export class SkyWaterRenderer {
     gl.attachShader(prog, vs)
     gl.attachShader(prog, fs)
     gl.linkProgram(prog)
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    if (!this.parallelCompile && !gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(prog)
       throw new Error('Program link error: ' + log)
     }
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
     return prog
   }
 
@@ -321,12 +357,21 @@ export class SkyWaterRenderer {
     gl.viewport(0, 0, w, h)
     gl.useProgram(this.sceneProg)
     gl.uniform2f(this.sceneU.u_resolution, w, h)
+    const frame = sceneFrame(this.canvas.width, this.canvas.height)
+    gl.uniform2f(this.sceneU.u_frameCenter, frame.cx / 1600, 1 - frame.cy / 900)
     gl.uniform1f(this.sceneU.u_time, u.timeSeconds)
     gl.uniform1f(this.sceneU.u_sunElevation, u.sunElevationRad)
     gl.uniform1f(this.sceneU.u_sunX, u.sunX)
     gl.uniform1f(this.sceneU.u_sunY, u.sunY)
     gl.uniform1f(this.sceneU.u_wind, u.wind)
     gl.uniform1f(this.sceneU.u_haze, u.haze)
+    gl.uniform1f(this.sceneU.u_rain, u.rain)
+    gl.uniform1f(this.sceneU.u_fog, u.fog)
+    gl.uniform1f(this.sceneU.u_moonX, u.moonX)
+    gl.uniform1f(this.sceneU.u_moonY, u.moonY)
+    gl.uniform1f(this.sceneU.u_moonStrength, u.moonStrength)
+    gl.uniform1f(this.sceneU.u_directLight, u.directLight)
+    gl.uniform1f(this.sceneU.u_cloudCover, u.cloudCover)
     gl.uniform1f(this.sceneU.u_horizon, u.horizonV)
     gl.uniform1f(this.sceneU.u_showSunDisc, u.showSunDisc)
     gl.uniform1f(this.sceneU.u_mieStrength, u.mieStrength)

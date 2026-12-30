@@ -2,11 +2,12 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { buildSmokePuffs, type SmokePuff } from './smokePlacement'
+import { useWindClock } from './useWindClock'
 
 const RISE_HEIGHT = 90
 const CYCLE_SEC = 6
 
-/** Same soft radial-alpha disc technique as CloudBillboards/FogBanks —
+/** Same soft radial-alpha disc technique as FogBanks —
  *  generated once, shared by every puff, scaled per-instance. */
 function useSoftDiscTexture(): THREE.Texture {
   const texture = useMemo(() => {
@@ -37,30 +38,34 @@ function useSoftDiscTexture(): THREE.Texture {
  */
 function Puff({ puff, origin, texture }: { puff: SmokePuff; origin: [number, number, number]; texture: THREE.Texture }) {
   const meshRef = useRef<THREE.Mesh>(null)
-  const materialRef = useRef<THREE.MeshBasicMaterial>(null)
+  const materialRef = useRef<THREE.MeshStandardMaterial>(null)
+  const clock = useWindClock()
 
-  useFrame((state) => {
+  useFrame(() => {
     const mesh = meshRef.current
     const material = materialRef.current
     if (!mesh || !material) return
-    const elapsed = state.clock.getElapsedTime()
+    const elapsed = clock.elapsed
     const cycle = CYCLE_SEC / puff.speedMul
     const localT = (((elapsed + puff.phase * cycle) % cycle) + cycle) % cycle
     const riseT = localT / cycle
-    const sway = Math.sin(elapsed * puff.swayFreq + puff.swayPhase) * puff.swayAmp * riseT
-    const scale = (4 + riseT * 10) * puff.sizeMul
+    const gust = 0.35 + clock.windSpeed * 1.65
+    const crosswind = clock.windDirX * clock.windSpeed * 22 * riseT
+    const sway = (Math.sin(elapsed * puff.swayFreq + puff.swayPhase) * puff.swayAmp * gust + crosswind) * riseT
+    const scale = (8 + riseT * 28) * puff.sizeMul
     mesh.position.set(origin[0] + sway, origin[1] + riseT * RISE_HEIGHT, origin[2])
-    mesh.scale.setScalar(scale)
-    material.opacity = Math.sin(Math.PI * riseT) * 0.35
+    mesh.scale.set(scale, scale * 1.25, 1)
+    material.opacity = Math.sin(Math.PI * riseT) * 0.10
   })
 
   return (
     <mesh ref={meshRef}>
       <planeGeometry args={[1, 1]} />
-      <meshBasicMaterial
+      <meshStandardMaterial
         ref={materialRef}
         map={texture}
         color="#cfd3d6"
+        roughness={1}
         transparent
         opacity={0}
         depthWrite={false}
@@ -84,7 +89,9 @@ export interface ChimneySmokeProps {
  * to a scene this otherwise alive with weather and light.
  */
 export function ChimneySmoke({ origin, visible }: ChimneySmokeProps) {
-  const puffs = useMemo(() => buildSmokePuffs(6001), [])
+  // Overlapping, evenly emitted wisps form a continuous plume. Five tiny
+  // randomly spaced unlit discs looked like floating lights after dark.
+  const puffs = useMemo(() => buildSmokePuffs(6001, 24).map((puff, i) => ({ ...puff, phase: i / 24, speedMul: 1 })), [])
   const texture = useSoftDiscTexture()
 
   if (!visible) return null

@@ -10,7 +10,7 @@
 // like webgl/terrainProfile.ts already is — only the consuming R3F component
 // needs a real context.
 
-import { fbm1D } from './noise'
+import { fbm1D, fbm2D } from './noise'
 import { sampleY, type Vec2 } from '../webgl/terrainProfile'
 import { toWorld } from './coords'
 
@@ -25,6 +25,7 @@ export interface HeightfieldParams {
   /** How far the crest relief bulges toward/away from baseZ. */
   reliefAmplitude: number
   seed: number
+  ridgeDetail?: number
 }
 
 export interface HeightfieldGrid {
@@ -44,6 +45,14 @@ export interface HeightfieldGrid {
  * along a consistent baseZ rather than showing a seam).
  */
 export function buildHeightfieldGrid(params: HeightfieldParams): HeightfieldGrid {
+  const steps = buildHeightfieldGridSteps(params)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/** Small column batches also support a responsive Worker-unavailable path. */
+export function* buildHeightfieldGridSteps(params: HeightfieldParams): Generator<void, HeightfieldGrid> {
   const { ridge, lakeY, columns, rows, baseZ, reliefAmplitude, seed } = params
   const positions = new Float32Array(columns * rows * 3)
   const rowT = new Float32Array(columns * rows)
@@ -51,7 +60,7 @@ export function buildHeightfieldGrid(params: HeightfieldParams): HeightfieldGrid
   let p = 0
   for (let c = 0; c < columns; c++) {
     const x = (c / Math.max(1, columns - 1)) * 1600
-    const ridgeY = sampleY(ridge, x)
+    const ridgeY = sampleY(ridge, x) + (params.ridgeDetail ?? 0) * fbm1D(seed + 41, x * 0.021, 5)
     for (let r = 0; r < rows; r++) {
       const t = r / Math.max(1, rows - 1)
       const y = ridgeY + t * (lakeY - ridgeY)
@@ -74,8 +83,17 @@ export function buildHeightfieldGrid(params: HeightfieldParams): HeightfieldGrid
       // old sine version. A contrast boost (push values outward, preserving
       // sign) restores comparable visual roughness without losing the
       // non-periodic shape that fixed the "curtain fold" repeat.
-      const raw = fbm1D(seed, x * 0.018 + t * 2.5, 4)
-      const ridgedNoise = Math.sign(raw) * Math.pow(Math.abs(raw), 0.6) * 1.4
+      // Downslope spurs remain coherent from summit to base, while domain
+      // warping bends gullies sideways. Independent isotropic bumps gave
+      // every mountain the appearance of a crumpled blanket.
+      const warp = fbm2D(seed+17,x*0.003,y*0.006,3)*0.7
+      const spine = 1-Math.abs(fbm1D(seed,x*0.008+warp+t*0.45,5))
+      // Tributary gullies divide and merge across the slope. A one-dimensional
+      // spine alone leaves long parallel folds even with domain warping.
+      const tributaries = 1-Math.abs(fbm2D(seed+103,x*0.009+warp,y*0.006+t*0.3,4))
+      const broad = fbm2D(seed+31,x*0.003,y*0.004,3)
+      const fractures = fbm2D(seed+71,x*0.038,y*0.027,3)
+      const ridgedNoise = (spine*spine-0.55)*0.55+(tributaries*tributaries-0.55)*1.05+broad*0.65+fractures*0.18
       const z = baseZ + reliefAmplitude * taper * ridgedNoise
       const [wx, wy, wz] = toWorld(x, y, z)
       positions[p * 3] = wx
@@ -84,6 +102,7 @@ export function buildHeightfieldGrid(params: HeightfieldParams): HeightfieldGrid
       rowT[p] = t
       p++
     }
+    if (c % 4 === 3) yield
   }
 
   const indices: number[] = []

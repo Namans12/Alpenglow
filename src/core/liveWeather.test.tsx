@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLiveWeather } from './liveWeather'
 
@@ -90,6 +90,20 @@ describe('useLiveWeather', () => {
     ]) {
       expect(url, field).toContain(field)
     }
+  })
+
+  it('asks for the location again after a passing failure, but not after a refusal', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      for (const [code, asked] of [[3, 2], [1, 1]] as const) {
+        const ask = vi.fn((_ok: PositionCallback, fail?: PositionErrorCallback | null) => fail?.({ code } as GeolocationPositionError))
+        stubGeolocation(ask)
+        const { unmount } = renderHook(() => useLiveWeather())
+        act(() => { vi.advanceTimersByTime(61_000) })
+        expect(ask).toHaveBeenCalledTimes(asked)
+        unmount()
+      }
+    } finally { vi.useRealTimers() }
   })
 
   it('accepts fixed coordinates and never asks for geolocation', async () => {

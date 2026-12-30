@@ -37,17 +37,17 @@ export function buildCumulusField(intensity: number, seed: number): CloudPuff[] 
     // -320..-160, plus the ±10 per-puff jitter below: -330..-150 overall —
     // stays clear of stratus's -100..-130 band even at the extremes.
     const cz = -320 + r() * 160
-    const lobes = 3 + Math.floor(r() * 3)
-    for (let j = 0; j < lobes; j++) {
-      puffs.push({
-        x: cx + (r() - 0.5) * 140,
-        y: cy + (r() - 0.5) * 40,
-        z: cz + (r() - 0.5) * 20,
-        scale: 60 + r() * 70,
-        opacity: 0.55 + r() * 0.35,
-        layer: 'cumulus',
-      })
-    }
+    // One density shaped mass per cluster. Stacking several full cloud
+    // billboards here repeated the same round silhouette and produced the
+    // conspicuous row of cotton balls visible in the previous renderer.
+    puffs.push({
+      x: cx,
+      y: cy,
+      z: cz,
+      scale: 155 + r() * 80,
+      opacity: 0.68 + r() * 0.20,
+      layer: 'cumulus',
+    })
   }
   return puffs
 }

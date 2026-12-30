@@ -17,6 +17,7 @@ export class SpotifyApiError extends Error {
 }
 
 export interface SpotifyTrack {
+  imageUrl?: string
   id: string
   name: string
   artists: string

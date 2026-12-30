@@ -13,6 +13,7 @@ import {
 import { FAR_RANGE_PATH, FOOTHILLS_PATH, LAKE_Y, MID_RANGE_PATH } from '../layers/geometry'
 import { BACK_ROW, MID_ROW, NEAR_ROW } from '../layers/Forest'
 import { lerpHex, type ScenePalette } from '../core/palette'
+import { unit } from '../core/lightTransport'
 
 export const CANVAS_W = 1600
 export const CANVAS_H = 900
@@ -38,6 +39,13 @@ export interface SceneUniforms {
   sunY: number
   wind: number
   haze: number
+  rain: number
+  fog: number
+  moonX: number
+  moonY: number
+  moonStrength: number
+  directLight: number
+  cloudCover: number
   /** Also y-up-converted — see sunY. */
   horizonV: number
   terrainProfile: Float32Array
@@ -59,10 +67,32 @@ export function buildSceneUniforms(params: {
   sunY: number
   windSpeed: number
   hazeAmount: number
+  rainIntensity?: number
+  fogAmount?: number
+  moonX?: number
+  moonY?: number
+  moonStrength?: number
+  directLight?: number
+  cloudCover?: number
   palette: ScenePalette
   windowsLit: boolean
 }): SceneUniforms {
-  const { sunElevationDeg, sunX, sunY, windSpeed, hazeAmount, palette, windowsLit } = params
+  const {
+    sunElevationDeg,
+    sunX,
+    sunY,
+    windSpeed,
+    hazeAmount,
+    rainIntensity = 0,
+    fogAmount = 0,
+    moonX = 0.5,
+    moonY = 0.5,
+    moonStrength = 0,
+    directLight = 1,
+    cloudCover = 0,
+    palette,
+    windowsLit,
+  } = params
 
   const cabin: CabinPatch = {
     x0: CABIN_X0,
@@ -100,6 +130,13 @@ export function buildSceneUniforms(params: {
     sunY: 1 - sunY,
     wind: Math.max(0, Math.min(1, windSpeed)),
     haze: Math.max(0, Math.min(1, hazeAmount)),
+    rain: Math.max(0, Math.min(1, rainIntensity ?? 0)),
+    fog: Math.max(0, Math.min(1, fogAmount ?? 0)),
+    moonX: unit(moonX, 0.5),
+    moonY: 1 - unit(moonY, 0.5),
+    moonStrength: unit(moonStrength),
+    directLight: unit(directLight),
+    cloudCover: unit(cloudCover),
     horizonV: 1 - LAKE_Y / CANVAS_H,
     terrainProfile: packTerrainProfile(profile),
     profileSamples: profile.length,

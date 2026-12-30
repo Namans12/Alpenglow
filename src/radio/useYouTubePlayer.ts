@@ -1,198 +1,128 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { YT_PLAYER_STATE, type YouTubePlayer } from './youtubeSdkTypes'
+import { loadPlayerSdk } from './sdkLoader'
 
-const IFRAME_API_SRC = 'https://www.youtube.com/iframe_api'
-const MOUNT_ELEMENT_ID = 'alpenglow-yt-player'
-
-// Same one-script-ever-injected pattern as useSpotifyPlayer's SDK loader.
-let apiReadyPromise: Promise<void> | null = null
-function loadYouTubeIframeApi(): Promise<void> {
-  if (window.YT) return Promise.resolve()
-  if (apiReadyPromise) return apiReadyPromise
-  apiReadyPromise = new Promise((resolve) => {
-    window.onYouTubeIframeAPIReady = () => resolve()
-    const script = document.createElement('script')
-    script.src = IFRAME_API_SRC
-    script.async = true
-    document.body.appendChild(script)
-  })
-  return apiReadyPromise
-}
-
-export interface YouTubePlayerState {
-  isReady: boolean
-  isPlaying: boolean
-  currentTitle: string | null
-  errorMessage: string | null
-  togglePlayPause: () => void
-  next: () => void
-  previous: () => void
-}
-
-// Per YouTube's documented onError codes. 101/150 in particular is a
-// per-video restriction (the uploader disabled embedding — common for
-// official label/artist music uploads), not a playlist-wide setting, which
-// is why a mixed playlist can have some tracks play fine and others not.
+export const YOUTUBE_MOUNT_ELEMENT_ID = 'alpenglow-yt-player'
 const MAX_CONSECUTIVE_SKIPS = 5
-
-function describeYouTubeError(code: number): string {
+export function describeYouTubeError(code: number): string {
   switch (code) {
-    case 2:
-      return 'Invalid YouTube video/playlist ID.'
-    case 5:
-      return "This track can't be played in the embedded player."
-    case 100:
-      return 'Track not found or has been made private.'
-    case 101:
-    case 150:
-      return "This track's owner has disabled embedded playback."
-    default:
-      return `YouTube playback error (code ${code}).`
+    case 2: return 'Invalid YouTube video or playlist.'
+    case 5: return 'This video cannot play in this browser.'
+    case 100: return 'This video is private or unavailable.'
+    case 101: case 150: return 'This video does not allow embedded playback.'
+    case 153: return 'YouTube could not identify this site. Open the playlist on YouTube or check the site referrer policy.'
+    default: return `YouTube playback error (${code}).`
   }
 }
+export function canSkipYouTubeError(code: number): boolean { return [100, 101, 150].includes(code) }
 
-/**
- * Plays a YouTube (or YouTube Music — same ID space, see youtubeUtils.ts)
- * playlist through the official IFrame Player API. No auth: this is a
- * public embed, not an authenticated "Premium" API call — the ad-free
- * experience only happens because the browser is already signed into a
- * YouTube Premium Google account, the same way any other embedded YouTube
- * video on any site plays ad-free for a Premium viewer.
- *
- * The player is mounted 1x1px off in a corner rather than hidden with
- * display:none — some browsers pause iframes with no rendered box at all,
- * which would silently kill audio.
- *
- * Accepts an explicit `videoIds` queue as an alternative to `playlistId`,
- * and prefers it when both are given. This is not a style choice: confirmed
- * live against a real YT Music playlist that YouTube's own playlist-loading
- * mechanism (`listType: 'playlist'`) can flatly refuse to load it (error
- * 150 — "owner has disabled embedding") even though the playlist is
- * Unlisted/public and every individual video in it embeds fine on its own.
- * Handing the player an explicit list of video IDs via `playerVars.playlist`
- * instead never touches that mechanism at all, so it can't be refused the
- * same way.
- */
-export function useYouTubePlayer(playlistId: string | null, videoIds?: string[] | null): YouTubePlayerState {
-  const [isReady, setIsReady] = useState(false)
-  const [isPlaying, setIsPlaying] = useState(false)
+export interface YouTubePlayerState {
+  isReady: boolean; isPlaying: boolean; isBuffering: boolean
+  currentTitle: string | null; currentAuthor: string | null; videoId: string | null
+  positionMs: number; durationMs: number; volume: number; errorMessage: string | null
+  togglePlayPause: () => void; next: () => void; previous: () => void
+  pause: () => void; seek: (ms: number) => void; setVolume: (volume: number) => void; retry: () => void
+}
+
+/** A persistent official player. Closing its visible panel pauses it; source
+ * switches pause it too, but neither action destroys the queue or position. */
+export function useYouTubePlayer(playlistId: string | null, videoIds?: string[] | null, active = true): YouTubePlayerState {
+  const [isReady, setIsReady] = useState(false), [isPlaying, setIsPlaying] = useState(false)
+  const [isBuffering, setIsBuffering] = useState(false)
   const [currentTitle, setCurrentTitle] = useState<string | null>(null)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const playerRef = useRef<YouTubePlayer | null>(null)
-  const hostRef = useRef<HTMLElement | null>(null)
-  const consecutiveErrorsRef = useRef(0)
-
-  const hasVideoIds = Boolean(videoIds && videoIds.length > 0)
-  // A stable primitive so the effect only re-runs on a genuine change, not on
-  // a fresh array/object reference the caller happens to pass each render.
-  const sourceKey = hasVideoIds ? `ids:${videoIds!.join(',')}` : playlistId ? `pl:${playlistId}` : null
+  const [currentAuthor, setCurrentAuthor] = useState<string | null>(null)
+  const [videoId, setVideoId] = useState<string | null>(null)
+  const [positionMs, setPositionMs] = useState(0), [durationMs, setDurationMs] = useState(0)
+  const [volume, setVolumeState] = useState(60), volumeRef = useRef(60)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null), [retryKey, setRetryKey] = useState(0)
+  const playerRef = useRef<YouTubePlayer | null>(null), errors = useRef(0), wantsPlayback = useRef(false)
+  const activeRef = useRef(active); activeRef.current = active
+  const sourceKey = videoIds?.length ? `ids:${videoIds.join(',')}` : playlistId ? `pl:${playlistId}` : null
+  const pause = useCallback(() => { wantsPlayback.current = false; playerRef.current?.pauseVideo(); setIsPlaying(false); setIsBuffering(false) }, [])
+  useEffect(() => { if (!active) pause() }, [active])
+  useEffect(() => {
+    const hidden = () => { if (document.hidden) pause() }
+    document.addEventListener('visibilitychange', hidden)
+    return () => document.removeEventListener('visibilitychange', hidden)
+  }, [])
 
   useEffect(() => {
     if (!sourceKey) return
     let cancelled = false
-    setErrorMessage(null)
-    consecutiveErrorsRef.current = 0
-
-    loadYouTubeIframeApi().then(() => {
-      if (cancelled || !window.YT) return
-      const container = document.getElementById(MOUNT_ELEMENT_ID)
-      if (!container) return
-      // The IFrame API REPLACES the node it is handed with an <iframe>, and
-      // destroy() then removes that node outright. Handing it the container
-      // React rendered meant closing the panel deleted the mount point, so
-      // reopening it could never build a player again. Give each player its
-      // own disposable child instead; the container always survives.
-      const host = document.createElement('div')
-      container.appendChild(host)
-      hostRef.current = host
-      const player = new window.YT.Player(host, {
-        height: '1',
-        width: '1',
-        // No top-level videoId here — confirmed live that setting both
-        // videoId AND playerVars.playlist makes the player use `playlist`
-        // as the WHOLE queue and silently drop videoId, rather than
-        // prepending it as track 1 like the docs suggest. Putting every ID
-        // (including the first) into `playlist` is what actually starts
-        // the queue at the right track.
-        playerVars: hasVideoIds
-          ? { playlist: videoIds!.join(','), autoplay: 0, controls: 0, playsinline: 1 }
-          : { listType: 'playlist', list: playlistId!, autoplay: 0, controls: 0, playsinline: 1 },
-        events: {
-          onReady: () => {
-            if (cancelled) return
-            setIsReady(true)
-          },
-          onStateChange: (event) => {
-            if (cancelled) return
-            setIsPlaying(event.data === YT_PLAYER_STATE.PLAYING)
-            if (event.data === YT_PLAYER_STATE.PLAYING || event.data === YT_PLAYER_STATE.CUED) {
-              consecutiveErrorsRef.current = 0
-              setErrorMessage(null)
-              const data = event.target.getVideoData()
-              setCurrentTitle(data.title || null)
-            }
-          },
-          onError: (event) => {
-            if (cancelled) return
-            consecutiveErrorsRef.current += 1
-            // Don't let one unplayable track stall the whole playlist —
-            // skip it and try the next one, same as a listener hitting
-            // "next" themselves. Cap it so a fully-unembeddable playlist
-            // doesn't spin through every track silently.
-            if (consecutiveErrorsRef.current <= MAX_CONSECUTIVE_SKIPS) {
-              setErrorMessage(`Skipped an unplayable track - ${describeYouTubeError(event.data)}`)
-              event.target.nextVideo()
-            } else {
-              setErrorMessage(
-                `Several tracks in a row failed to play (${describeYouTubeError(event.data)}) - this playlist may not be embeddable.`,
-              )
-            }
-          },
-        },
-      })
-      playerRef.current = player
-    })
-
-    return () => {
-      cancelled = true
-      playerRef.current?.destroy()
-      playerRef.current = null
-      // destroy() usually removes the host itself; drop any remnant so repeat
-      // open/close cycles cannot pile up orphaned nodes in the container.
-      hostRef.current?.remove()
-      hostRef.current = null
-      setIsReady(false)
-      setIsPlaying(false)
-      setCurrentTitle(null)
+    let player: YouTubePlayer | null = null
+    let host: HTMLElement | null = null
+    let poll: number | undefined
+    let readinessTimer: number | undefined
+    setIsReady(false); setIsPlaying(false); setIsBuffering(false); setErrorMessage(null)
+    setCurrentTitle(null); setCurrentAuthor(null); setVideoId(null); setPositionMs(0); setDurationMs(0)
+    errors.current = 0; wantsPlayback.current = false
+    const update = () => {
+      if (!player || cancelled) return
+      const data = player.getVideoData()
+      setCurrentTitle(data.title || null); setCurrentAuthor(data.author || null); setVideoId(data.video_id || null)
+      setPositionMs(Math.max(0, player.getCurrentTime() || 0) * 1000)
+      setDurationMs(Math.max(0, player.getDuration() || 0) * 1000)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sourceKey is the
-    // intentional, stable proxy for (playlistId, videoIds); see comment above.
-  }, [sourceKey])
+    loadPlayerSdk('https://www.youtube.com/iframe_api', 'onYouTubeIframeAPIReady', () => Boolean(window.YT?.Player))
+      .then(() => {
+        if (cancelled || !window.YT) return
+        const container = document.getElementById(YOUTUBE_MOUNT_ELEMENT_ID)
+        if (!container) throw new Error('YouTube player could not mount. Please retry.')
+        host = document.createElement('div'); container.appendChild(host)
+        readinessTimer = window.setTimeout(() => {
+          if (!cancelled) setErrorMessage('YouTube did not become ready. Check your connection or open the playlist on YouTube.')
+        }, 15000)
+        player = new window.YT.Player(host, {
+          height: '200', width: '100%',
+          playerVars: { ...(sourceKey.startsWith('ids:') ? { playlist: sourceKey.slice(4) } : { listType: 'playlist', list: sourceKey.slice(3) }),
+            autoplay: 0, controls: 1, playsinline: 1, origin: window.location.origin },
+          events: {
+            onReady: event => {
+              if (cancelled) return
+              clearTimeout(readinessTimer); setIsReady(true); event.target.setVolume(volumeRef.current)
+              update(); poll = window.setInterval(update, 500)
+            },
+            onStateChange: event => {
+              if (cancelled) return
+              if (event.data === YT_PLAYER_STATE.PLAYING && (!activeRef.current || document.hidden)) { pause(); return }
+              setIsPlaying(event.data === YT_PLAYER_STATE.PLAYING)
+              setIsBuffering(event.data === 3)
+              // CUED isn't successful playback: resetting here caused endless skips.
+              if (event.data === YT_PLAYER_STATE.PLAYING) { errors.current = 0; setErrorMessage(null); wantsPlayback.current = true }
+              update()
+            },
+            onAutoplayBlocked: () => {
+              if (!cancelled) { setIsPlaying(false); setIsBuffering(false); setErrorMessage('Your browser paused playback. Press play in the YouTube video to continue.') }
+            },
+            onError: event => {
+              if (cancelled) return
+              setIsPlaying(false); setIsBuffering(false); errors.current += 1
+              const reason = describeYouTubeError(event.data)
+              if (canSkipYouTubeError(event.data) && wantsPlayback.current && activeRef.current && errors.current <= MAX_CONSECUTIVE_SKIPS) {
+                setErrorMessage(`Skipped unavailable video. ${reason}`); event.target.nextVideo()
+              } else { wantsPlayback.current = false; setErrorMessage(reason) }
+            },
+          },
+        })
+        playerRef.current = player
+      }).catch(err => { if (!cancelled) setErrorMessage(err instanceof Error ? err.message : String(err)) })
+    return () => {
+      cancelled = true; clearInterval(poll); clearTimeout(readinessTimer)
+      player?.destroy(); host?.remove(); playerRef.current = null
+    }
+  }, [sourceKey, retryKey])
 
-  return {
-    isReady,
-    isPlaying,
-    currentTitle,
-    errorMessage,
-    // Each guards on the player existing, and says so rather than no-opping:
-    // a dead transport button with zero feedback is indistinguishable from a bug.
+  return { isReady, isPlaying, isBuffering, currentTitle, currentAuthor, videoId, positionMs, durationMs, volume, errorMessage,
+    pause,
+    retry: () => setRetryKey(n => n + 1),
     togglePlayPause: () => {
-      const player = playerRef.current
-      if (!player) return setErrorMessage('YouTube player is still loading - try again in a moment.')
-      if (player.getPlayerState() === YT_PLAYER_STATE.PLAYING) player.pauseVideo()
-      else player.playVideo()
+      if (!isReady || !playerRef.current) return
+      if (playerRef.current.getPlayerState() === YT_PLAYER_STATE.PLAYING) pause()
+      else { wantsPlayback.current = true; errors.current = 0; setErrorMessage(null); playerRef.current.playVideo() }
     },
-    next: () => {
-      const player = playerRef.current
-      if (!player) return setErrorMessage('YouTube player is still loading - try again in a moment.')
-      player.nextVideo()
-    },
-    previous: () => {
-      const player = playerRef.current
-      if (!player) return setErrorMessage('YouTube player is still loading - try again in a moment.')
-      player.previousVideo()
-    },
+    next: () => { if (isReady) { wantsPlayback.current = true; errors.current = 0; playerRef.current?.nextVideo() } },
+    previous: () => { if (isReady) { wantsPlayback.current = true; errors.current = 0; playerRef.current?.previousVideo() } },
+    seek: ms => playerRef.current?.seekTo(Math.max(0, Math.min(ms, durationMs)) / 1000, true),
+    setVolume: value => { const v = Math.max(0, Math.min(100, value)); volumeRef.current = v; setVolumeState(v); playerRef.current?.setVolume(v) },
   }
 }
-
-export { MOUNT_ELEMENT_ID as YOUTUBE_MOUNT_ELEMENT_ID }

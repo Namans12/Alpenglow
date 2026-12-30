@@ -25,18 +25,24 @@ export function Halo22({
   const color = warm ? '#fff3d6' : '#dbe6ff'
 
   return (
-    <circle
-      data-testid="halo-22"
-      cx={cx}
-      cy={cy}
-      r={r}
-      fill="none"
-      stroke={color}
-      strokeWidth={3.5}
-      opacity={strength * 0.32}
-      style={{ mixBlendMode: 'screen' as const }}
-      pointerEvents="none"
-      aria-hidden="true"
-    />
+    <g pointerEvents="none" aria-hidden="true">
+      <defs>
+        <filter id="rtl-halo-soft" x="-12%" y="-12%" width="124%" height="124%">
+          <feGaussianBlur stdDeviation="2.2" />
+        </filter>
+      </defs>
+      <circle
+        data-testid="halo-22"
+        cx={cx}
+        cy={cy}
+        r={r}
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        opacity={strength * 0.14}
+        filter="url(#rtl-halo-soft)"
+        style={{ mixBlendMode: 'screen' as const }}
+      />
+    </g>
   )
 }

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { sceneFrame } from './core/framing'
 import './rtl.css'
 import { computeScene } from './core/scene'
 import { useSceneTime } from './core/time'
@@ -20,17 +21,24 @@ import { ShootingStar, Stars } from './layers/Stars'
 import { Sun } from './layers/Sun'
 import { WeatherLayer } from './layers/WeatherLayer'
 import { buildSceneUniforms } from './webgl/sceneUniforms'
-import { SkyWaterCanvas } from './webgl/SkyWaterCanvas'
 import { useWebglSupport } from './webgl/useWebglSupport'
-import { TerrainForestCabinCanvas } from './three/TerrainForestCabinCanvas'
 import { useThreeSupport } from './three/useThreeSupport'
+import { directTransmission, horizonTransmission } from './core/lightTransport'
+import { lazyRenderer } from './performance/lazyRenderer'
+import { QUALITY_PROFILES, type QualityProfile, type QualityTier } from './performance/quality'
+import { useSceneActivity } from './performance/useSceneActivity'
+import type { SkyWaterCanvasProps } from './webgl/SkyWaterCanvas'
+import type { TerrainForestCabinCanvasProps } from './three/TerrainForestCabinCanvas'
+
+const SkyWaterCanvas = lazyRenderer<SkyWaterCanvasProps>(() => import('./webgl/SkyWaterCanvas').then(m => ({ default: m.SkyWaterCanvas })))
+const TerrainForestCabinCanvas = lazyRenderer<TerrainForestCabinCanvasProps>(() => import('./three/TerrainForestCabinCanvas').then(m => ({ default: m.TerrainForestCabinCanvas })))
 
 /**
  * Static finishing pass: a soft vignette that draws the eye toward the
  * sun→reflection→cabin path, plus a very restrained grain overlay for the
  * screen-print tactility. Both are non-animated and cheap to composite.
  */
-function Finish() {
+function Finish({ grain = true }: { grain?: boolean }) {
   return (
     <g data-testid="finish" pointerEvents="none" aria-hidden="true">
       <defs>
@@ -44,7 +52,7 @@ function Finish() {
         </filter>
       </defs>
       <rect width="1600" height="900" fill="url(#rtl-vignette)" />
-      <rect width="1600" height="900" filter="url(#rtl-grain)" opacity="0.045" style={{ mixBlendMode: 'overlay' as const }} />
+      {grain && <rect width="1600" height="900" filter="url(#rtl-grain)" opacity="0.045" style={{ mixBlendMode: 'overlay' as const }} />}
     </g>
   )
 }
@@ -82,6 +90,9 @@ export interface RealTimeLandscapeProps {
    * sky/water pass did.
    */
   scene3D?: boolean
+  quality?: QualityProfile
+  qualityTier?: QualityTier
+  onFrame?: (deltaMs: number) => void
 }
 
 export function RealTimeLandscape({
@@ -92,7 +103,23 @@ export function RealTimeLandscape({
   devOverride,
   renderer = 'auto',
   scene3D = false,
+  quality = QUALITY_PROFILES.high,
+  qualityTier = 'high',
+  onFrame,
 }: RealTimeLandscapeProps) {
+  const { visible, reducedMotion } = useSceneActivity()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState({ width: 1600, height: 900 })
+  useEffect(() => {
+    if (!rootRef.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0 && entry.contentRect.height > 0)
+        setViewport({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(rootRef.current)
+    return () => observer.disconnect()
+  }, [])
+  const frame = sceneFrame(viewport.width, viewport.height)
   const capability = useWebglSupport()
   const threeCapability = useThreeSupport()
   // A one-time capability probe on a detached canvas narrows the failure
@@ -122,7 +149,7 @@ export function RealTimeLandscape({
   // content ended and full-bleed canvas content carried on. Consistent
   // over-zoom on an unusually narrow viewport is a far smaller sin than a
   // permanent seam through the middle of the picture on every one.
-  const preserveAspectRatio = 'xMidYMid slice'
+  const preserveAspectRatio = 'none'
   const useWebgl = renderer !== 'svg' && capability.supported && !webglFailed
   // Distinct from `useWebgl`: this is true only once the canvas has actually
   // painted, so the SVG sky/water can stay up as a safety net for the one or
@@ -130,11 +157,17 @@ export function RealTimeLandscape({
   // anything" — see the onReady doc on SkyWaterCanvasProps.
   const showWebglSky = useWebgl && webglReady
   const renderScene3D = scene3D && threeCapability.supported && !scene3dFailed
+  // The lightweight scene remains complete during chunk/shader warmup.
+  // Promote only after a verified frame; a download/context failure keeps it intact.
   const showScene3D = renderScene3D && scene3dReady
 
   useEffect(() => {
-    if (!scene3D) setScene3dReady(false)
-  }, [scene3D])
+    // A renderer toggle remounts the canvas. Never carry a previous canvas's
+    // readiness bit into the new one, or the SVG safety net can be hidden
+    // before the replacement has painted a valid frame.
+    if (!useWebgl) setWebglReady(false)
+    if (!renderScene3D) setScene3dReady(false)
+  }, [renderScene3D, useWebgl])
   const time = useSceneTime(
     devOverride?.minutes != null
       ? { initialScrubMinutes: devOverride.minutes }
@@ -181,6 +214,11 @@ export function RealTimeLandscape({
             hazeAmount: scene.weather.hazeAmount ?? 0.15,
             rainIntensity: scene.weather.rainIntensity,
             fogAmount: scene.clouds.fog,
+            moonX: scene.moon.x,
+            moonY: scene.moon.y,
+            moonStrength: scene.moon.illumination * horizonTransmission(scene.moon.elevationDeg),
+            directLight: directTransmission(scene.weather),
+            cloudCover: scene.weather.cloudDensity,
             palette: scene.sky,
             windowsLit: scene.flags.windowsLit,
           })
@@ -192,21 +230,34 @@ export function RealTimeLandscape({
   const handleWebglReady = useCallback(() => setWebglReady(true), [])
   const handleScene3DFailure = useCallback(() => {
     setScene3dFailed(true)
-    setScene3dReady(false)
   }, [])
+  const handleScene3DReady = useCallback(() => setScene3dReady(true), [])
 
   return (
-    <div className={className ? `rtl-root ${className}` : 'rtl-root'} style={style}>
+    <div ref={rootRef} className={className ? `rtl-root ${className}` : 'rtl-root'} style={style} data-quality={qualityTier} data-scene-ready={showScene3D}>
+      {renderScene3D && <div data-testid="scene-background" aria-hidden="true" style={{
+        position: 'absolute', inset: 0,
+        background: `linear-gradient(to bottom, ${scene.sky.sky.join(', ')})`,
+      }} />}
+      <Suspense fallback={null}>
       {webglUniforms && (
         <SkyWaterCanvas
           uniforms={webglUniforms}
           linearFloatFilter={capability.linearFloatFilter}
           onFailure={handleWebglFailure}
           onReady={handleWebglReady}
+          maxDpr={quality.maxDpr}
+          visible={visible}
+          reducedMotion={reducedMotion}
+          onFrame={!renderScene3D && webglReady ? onFrame : undefined}
         />
       )}
+      </Suspense>
+      {/* Cloud preparation must not hold the independent sky renderer back. */}
+      <Suspense fallback={null}>
       {renderScene3D && (
         <TerrainForestCabinCanvas
+          starOpacity={scene.starOpacity}
           palette={scene.sky}
           lighting={scene.lighting}
           snowLineFrac={scene.weather.snowLineFrac}
@@ -228,11 +279,16 @@ export function RealTimeLandscape({
           optics={scene.optics}
           glitter={scene.glitter}
           onFailure={handleScene3DFailure}
-          onReady={() => setScene3dReady(true)}
+          onReady={handleScene3DReady}
+          quality={quality}
+          visible={visible}
+          reducedMotion={reducedMotion}
+          onFrame={scene3dReady && visible && !reducedMotion ? onFrame : undefined}
         />
       )}
+      </Suspense>
       <svg
-        viewBox="0 0 1600 900"
+        viewBox={`${frame.x} ${frame.y} ${frame.width} ${frame.height}`}
         preserveAspectRatio={preserveAspectRatio}
         role="img"
         aria-label="Mountain lake landscape reflecting the current time of day"
@@ -244,11 +300,11 @@ export function RealTimeLandscape({
           optics={scene.optics}
           sunElevationDeg={scene.sun.elevationDeg}
           haze={scene.weather.hazeAmount ?? 0.15}
-          baseLayer={!showWebglSky}
+          baseLayer={!showWebglSky && !showScene3D}
           renderTwilight={!showScene3D}
         />
-        <Stars opacity={scene.starOpacity} />
-        <ShootingStar active={scene.flags.isNight} />
+        {!showScene3D && <Stars opacity={scene.starOpacity} />}
+        {!showScene3D && <ShootingStar active={scene.starOpacity > 0.4} />}
         {!showScene3D && (
           <>
             <Moon
@@ -266,14 +322,14 @@ export function RealTimeLandscape({
             )}
           </>
         )}
-        <Sun
+        {!showScene3D && <Sun
           sun={scene.sun}
           glare={scene.glare}
           optics={scene.optics}
           dim={1 - scene.weather.cloudDensity * 0.8}
           cloudDensity={scene.weather.cloudDensity}
-        />
-        {scene.sun.visible && (
+        />}
+        {!showScene3D && scene.sun.visible && (
           <Halo22
             cx={scene.sun.x * 1600}
             cy={scene.sun.y * 900}
@@ -318,23 +374,23 @@ export function RealTimeLandscape({
             />
           </>
         )}
-        <Lake
+        {!showScene3D && <Lake
           palette={scene.sky}
           glitter={scene.glitter}
           wind={scene.wind}
           lighting={scene.lighting}
           weather={scene.weather}
           windowsLit={scene.flags.windowsLit}
-          renderWater={!showWebglSky}
-        />
+          renderWater={!showWebglSky && !showScene3D}
+        />}
         {!showScene3D && <Fog amount={scene.clouds.fog} palette={scene.sky} />}
-        <Meadow
+        {!showScene3D && <Meadow
           palette={scene.sky}
           wind={scene.wind}
           snowCover={scene.weather.snowCover ?? 0}
           renderGround={!showScene3D}
           renderVegetation={!showScene3D}
-        />
+        />}
         {!showScene3D && (
           <Cabin
             palette={scene.sky}
@@ -347,8 +403,9 @@ export function RealTimeLandscape({
         <Birds active={scene.flags.birdsActive} />
         <Fireflies active={scene.flags.firefliesActive} />
         {!showScene3D && <WeatherLayer weather={scene.weather} />}
-        <Finish />
+        <Finish grain={!showScene3D} />
       </svg>
+      {renderScene3D && !scene3dReady && <div className="rtl-loading" role="status">Preparing scenery…</div>}
       {time.mode === 'scrub' && !devOverride && (
         <Scrubber
           minutes={time.scrubMinutes}

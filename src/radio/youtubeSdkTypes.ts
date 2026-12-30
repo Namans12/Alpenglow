@@ -13,6 +13,8 @@ export interface YouTubePlayerVars {
   autoplay?: 0 | 1
   controls?: 0 | 1
   playsinline?: 0 | 1
+  loop?: 0 | 1
+  origin?: string
 }
 
 export interface YouTubePlayerEvent {
@@ -27,6 +29,10 @@ export interface YouTubePlayer {
   previousVideo(): void
   getVideoData(): { video_id: string; title: string; author: string }
   getPlayerState(): number
+  getCurrentTime(): number
+  getDuration(): number
+  seekTo(seconds: number, allowSeekAhead: boolean): void
+  setVolume(volume: number): void
   destroy(): void
 }
 
@@ -41,6 +47,7 @@ export interface YouTubePlayerOptions {
     onReady?: (event: YouTubePlayerEvent) => void
     onStateChange?: (event: YouTubePlayerEvent) => void
     onError?: (event: YouTubePlayerEvent) => void
+    onAutoplayBlocked?: (event: { target: YouTubePlayer }) => void
   }
 }
 

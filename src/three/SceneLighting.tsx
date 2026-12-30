@@ -1,7 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useEffect, useRef } from 'react'
+import { useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { albedoHex, lerpHex } from '../core/palette'
+import { albedoHex, clamp, lerpHex } from '../core/palette'
 import { hexToRgb } from '../webgl/terrainProfile'
+import { horizonTransmission } from '../core/lightTransport'
 
 const DEG2RAD = Math.PI / 180
 // Scene content spans roughly this box in world space (see coords.ts /
@@ -39,6 +41,8 @@ export interface SceneLightingProps {
    *  what's really on the ground instead of a generic grey. */
   groundHex?: string
   night: number
+  transmission?: number
+  shadowSize?: number
 }
 
 /**
@@ -59,7 +63,23 @@ export function SceneLighting({
   ambientHex,
   groundHex = '#3f5a2e',
   night,
+  transmission = 1,
+  shadowSize = 1024,
 }: SceneLightingProps) {
+  const { gl } = useThree()
+  const sunLight = useRef<THREE.DirectionalLight>(null)
+  const moonLight = useRef<THREE.DirectionalLight>(null)
+  useEffect(() => {
+    // mapSize alone doesn't resize an already-allocated shadow target.
+    for (const light of [sunLight.current, moonLight.current]) {
+      if (!light) continue
+      light.shadow.map?.dispose()
+      light.shadow.map = null
+      light.shadow.needsUpdate = true
+    }
+    gl.shadowMap.needsUpdate = true
+  }, [gl, shadowSize])
+  useEffect(() => { gl.toneMappingExposure = 1.05 + night * 0.75 }, [gl, night])
   const sunDir = useMemo(() => directionFromScreen(sunElevationDeg, sunX), [sunElevationDeg, sunX])
   const moonDir = useMemo(() => directionFromScreen(moonElevationDeg, moonX), [moonElevationDeg, moonX])
 
@@ -74,8 +94,8 @@ export function SceneLighting({
     SCENE_CENTER[2] + moonDir.z * LIGHT_DISTANCE,
   ]
 
-  const sunIntensity = sunVisible ? 0.4 + lightIntensity * 2.6 : 0
-  const moonIntensity = moonVisible ? moonIllumination * 0.5 : 0
+  const sunIntensity = sunVisible ? (0.4 + lightIntensity * 2.6) * transmission * horizonTransmission(sunElevationDeg) : 0
+  const moonIntensity = moonVisible ? moonIllumination * 0.5 * transmission * horizonTransmission(moonElevationDeg) : 0
   // albedoHex both palette inputs before anything else touches them: fixing
   // only the MATERIAL side of this bug (see CabinMesh.tsx) wasn't enough —
   // this hemisphere light's own COLOR was still the raw, near-black-at-night
@@ -129,13 +149,14 @@ export function SceneLighting({
         intensity={ambientIntensity}
       />
       <directionalLight
+        ref={sunLight}
         position={sunPos}
         target-position={SCENE_CENTER}
-        color="#fff4e0"
+        color={lerpHex('#ffc08a', '#fff8ed', clamp(sunElevationDeg / 28, 0, 1))}
         intensity={sunIntensity}
-        castShadow
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
+        castShadow={sunIntensity > 0.03}
+        shadow-mapSize-width={shadowSize}
+        shadow-mapSize-height={shadowSize}
         shadow-camera-left={-900}
         shadow-camera-right={900}
         shadow-camera-top={700}
@@ -159,13 +180,14 @@ export function SceneLighting({
           of what makes a "moonlit forest" read as moonlit rather than just
           dark-and-flat. */}
       <directionalLight
+        ref={moonLight}
         position={moonPos}
         target-position={SCENE_CENTER}
         color="#aebfe0"
         intensity={moonIntensity}
-        castShadow
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
+        castShadow={moonIntensity > 0.03 && night > 0.35}
+        shadow-mapSize-width={shadowSize}
+        shadow-mapSize-height={shadowSize}
         shadow-camera-left={-900}
         shadow-camera-right={900}
         shadow-camera-top={700}

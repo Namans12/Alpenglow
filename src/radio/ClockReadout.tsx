@@ -15,5 +15,5 @@ export function ClockReadout() {
     return () => clearInterval(id)
   }, [])
 
-  return <div className="rtl-clock">{formatClock(now)}</div>
+  return <div className="rtl-clock"><time dateTime={now.toISOString()}>{formatClock(now)}</time><span>{now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
 }

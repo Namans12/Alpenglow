@@ -1,4 +1,4 @@
-// Pure drift math for the cloud billboards — CloudBillboards.tsx placed
+// Pure drift math for the cloud billboards — the original renderer placed
 // puffs once and never moved them again, so a scene left running read as a
 // photograph of clouds rather than weather. Real cloud decks at different
 // altitudes drift at different rates (higher, thinner cirrus rides faster
@@ -29,8 +29,19 @@ function hashPhase(x: number, y: number): number {
  *  given elapsed time — sinusoidal, so it drifts back and forth rather than
  *  scrolling off in one direction (this scene has no concept of "past the
  *  edge of the world" to scroll into). */
-export function cloudDriftX(puff: Pick<CloudPuff, 'x' | 'y' | 'layer'>, elapsedSec: number): number {
+export function cloudDriftX(
+  puff: Pick<CloudPuff, 'x' | 'y' | 'layer'>,
+  elapsedSec: number,
+  windSpeed = 0.2,
+  windDirX = 1,
+): number {
   const { ampPx, periodSec } = DRIFT_BY_LAYER[puff.layer]
   const phase = hashPhase(puff.x, puff.y)
-  return ampPx * Math.sin((2 * Math.PI * elapsedSec) / periodSec + phase)
+  // Calm air leaves a little thermal wandering; stronger wind both increases
+  // the travel and shortens the apparent cycle. Direction is deliberately a
+  // signed multiplier so the same seeded field reverses coherently when the
+  // observed wind changes direction.
+  const speed = 0.55 + Math.max(0, Math.min(1, windSpeed)) * 1.45
+  const direction = windDirX < 0 ? -1 : 1
+  return ampPx * speed * Math.sin((2 * Math.PI * elapsedSec * speed) / periodSec + phase) * direction
 }

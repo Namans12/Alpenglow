@@ -198,6 +198,12 @@ export function clearTokens(): void {
   localStorage.removeItem(STORAGE_KEY)
 }
 
+class SpotifyRefreshError extends Error {
+  constructor(public revoked: boolean, status: number) {
+    super(revoked ? 'Spotify authorization expired or was revoked. Please reconnect.' : `Spotify could not renew the session (${status}). Your login is saved; retry the connection.`)
+  }
+}
+
 async function refreshTokens(current: SpotifyTokens): Promise<SpotifyTokens> {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -209,7 +215,12 @@ async function refreshTokens(current: SpotifyTokens): Promise<SpotifyTokens> {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
   })
-  if (!res.ok) throw new Error(`Spotify token refresh failed: ${res.status}`)
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    // Only an explicitly rejected grant proves that this login is unusable.
+    // Offline, rate limiting and server failures must not erase authorization.
+    throw new SpotifyRefreshError(res.status === 400 && error.error === 'invalid_grant', res.status)
+  }
   const json = await res.json()
   const tokens: SpotifyTokens = {
     accessToken: json.access_token,
@@ -222,22 +233,31 @@ async function refreshTokens(current: SpotifyTokens): Promise<SpotifyTokens> {
     // set forward so a refresh never looks like a scope downgrade.
     scope: json.scope ?? current.scope ?? '',
   }
-  saveTokens(tokens)
+  const stored = loadTokens()
+  if (stored?.accessToken === current.accessToken && stored.refreshToken === current.refreshToken) saveTokens(tokens)
   return tokens
 }
 
+let refreshing: { accessToken: string; refreshToken: string; promise: Promise<string | null> } | null = null
+
 /** Returns a definitely-valid access token, refreshing first if the stored
  *  one is expired or close to it. Returns null if the user isn't logged in. */
-export async function getValidAccessToken(): Promise<string | null> {
+export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
   const tokens = loadTokens()
   if (!tokens) return null
   const EXPIRY_MARGIN_MS = 60_000
-  if (Date.now() < tokens.expiresAt - EXPIRY_MARGIN_MS) return tokens.accessToken
-  try {
-    const refreshed = await refreshTokens(tokens)
-    return refreshed.accessToken
-  } catch {
-    clearTokens()
-    return null
-  }
+  if (!forceRefresh && Date.now() < tokens.expiresAt - EXPIRY_MARGIN_MS) return tokens.accessToken
+  if (refreshing?.accessToken === tokens.accessToken && refreshing.refreshToken === tokens.refreshToken) return refreshing.promise
+  // The SDK and playlist request can ask simultaneously. Share one renewal,
+  // especially when Spotify rotates the refresh token in its response.
+  const pending = refreshTokens(tokens).then(value => value.accessToken).catch(error => {
+    if (error instanceof SpotifyRefreshError && error.revoked) {
+      const stored = loadTokens()
+      if (stored?.accessToken === tokens.accessToken && stored.refreshToken === tokens.refreshToken) clearTokens()
+      return null
+    }
+    throw new Error('Spotify session renewal is temporarily unavailable. Your login is saved; retry the connection.')
+  }).finally(() => { if (refreshing?.promise === pending) refreshing = null })
+  refreshing = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, promise: pending }
+  return pending
 }

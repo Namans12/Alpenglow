@@ -27,6 +27,21 @@ export function valueNoise1D(seed: number, x: number): number {
   return a + (b - a) * smooth
 }
 
+/** Two-dimensional field, avoiding vertically correlated curtain folds. */
+export function fbm2D(seed: number, x: number, y: number, octaves = 4): number {
+  let sum = 0, weight = 1, total = 0
+  for (let o = 0; o < octaves; o++) {
+    const iy = Math.floor(y), fy = y - iy
+    const blend = fy * fy * (3 - 2 * fy)
+    const a = valueNoise1D(seed + iy * 157, x)
+    const b = valueNoise1D(seed + (iy + 1) * 157, x)
+    sum += (a + (b - a) * blend) * weight
+    total += weight
+    x *= 2.03; y *= 2.03; weight *= 0.48
+  }
+  return sum / total
+}
+
 /**
  * Fractal Brownian motion: several octaves of value noise at increasing
  * frequency and decreasing amplitude, normalised so the result stays in

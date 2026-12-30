@@ -57,11 +57,11 @@ describe('computeScene', () => {
     expect(s.wind).toBe(1)
   })
 
-  it('heavy clouds dim the stars but never erase them completely at night', () => {
+  it('solid overcast obscures stars at night', () => {
     const overcast = computeScene(midnightWinter, { weather: weather({ cloudDensity: 1 }) })
     const clear = computeScene(midnightWinter, { weather: weather({ cloudDensity: 0 }) })
     expect(overcast.starOpacity).toBeLessThan(clear.starOpacity)
-    expect(overcast.starOpacity).toBeGreaterThan(0.1)
+    expect(overcast.starOpacity).toBe(0)
   })
 
   it('fireflies need a dark, rain-free sky', () => {

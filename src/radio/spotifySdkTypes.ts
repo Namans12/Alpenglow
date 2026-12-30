@@ -4,6 +4,7 @@
 // dependency.
 
 export interface SpotifySdkTrack {
+  album?: { images?: Array<{ url: string }> }
   id: string
   name: string
   artists: Array<{ name: string }>
@@ -36,6 +37,12 @@ export interface SpotifySdkPlayer {
   ): void
   removeListener(event: string): void
   togglePlay(): Promise<void>
+  nextTrack?(): Promise<void>
+  previousTrack?(): Promise<void>
+  pause(): Promise<void>
+  seek(positionMs: number): Promise<void>
+  setVolume(volume: number): Promise<void>
+  activateElement(): Promise<void>
   getCurrentState(): Promise<SpotifySdkPlaybackState | null>
 }
 

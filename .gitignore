@@ -29,3 +29,8 @@ npm-debug.log*
 
 # superpowers scratch (task briefs, reports, review diffs)
 .superpowers/
+
+# local test pictures, browser logs and compiler cache
+output/
+.playwright-cli/
+*.tsbuildinfo

@@ -1,0 +1,169 @@
+// A "stage" is one path-traced place, baked once per light direction. The engine
+// (time, place, weather -> light) knows nothing about what is in the picture, so a
+// new layout is a new asset folder plus an entry here.
+export interface StageScene {
+  id: string
+  label: string
+  dir: string
+  /** Horizontal field of view of the bake, degrees. */
+  hfov: number
+  aspect: number
+  /** Horizon height measured from the top of the image, 0..1. */
+  horizon: number
+  eyeHeight: number
+  /** Which part of the picture to keep when the window is narrower than the bake. */
+  focusX: number
+  /** Baked light directions: elevation rings and their azimuths (degrees, 0 = into the picture, negative = left). */
+  rings: { el: number; az: number[] }[]
+  /** Radiance represented by a full-scale lamp texel. */
+  lampScale: number
+  chimney: { x: number; y: number; size: number } | null
+  /** Where the place really is, for its own weather and daylight. */
+  home: ScenePlace
+  /** 'follow': snow lies when the chosen weather says so. 'home': the ground keeps the season of the real place. 'never': no snow. */
+  ground: 'follow' | 'home' | 'never'
+  /** Bakes of the same view at other times of year. White ground always shows winter. */
+  seasons?: Partial<Record<Season, string>>
+  /** First day of the year of each season at the real place. Without one, only the snow changes the picture. */
+  calendar?: [day: number, season: Season][]
+  /** What comes down from the tree in a season, as [red, green, blue, size]. */
+  falling?: Partial<Record<Season, [number, number, number, number]>>
+  /** Set on the picture being shown: what is falling in it. */
+  drift?: [number, number, number, number]
+  /** How bright the eye takes daylight here; more than 1 where walls shade most of the picture. */
+  daylight?: number
+  /** Haziness of the air by comparison with the other places; 1 when absent. */
+  air?: number
+  /** Distance to the nearest far shore, metres, where the water ends in a visible waterline. */
+  shore?: number
+  /** Side of the picture with open sky for the clock. */
+  clock?: 'right'
+  /** The season on the picker's thumbnail. */
+  cover?: Season
+  aurora?: boolean
+  /** The mirror under the picture is not a lake but the puddles that rain leaves in its paving. */
+  puddles?: boolean
+  /** Height of a raised part of that paving, metres above the rest. */
+  terrace?: number
+  /** Height of the part below a step in that paving, metres; negative. */
+  sunken?: number
+  /** Has a layer of lit rooms, which come on one by one in the evening and go dark late at night. */
+  rooms?: boolean
+  /** Colour of the flag that flies in it, in linear light; where it hangs is in meta.json. */
+  flag?: [number, number, number]
+  /** Has a layer lit by open flames, and their places in meta.json. */
+  flames?: boolean
+  fireflies?: boolean
+  /** A big city: its windows stay lit later, and no snow line crosses its towers. */
+  city?: boolean
+  /** Standing on a paved deck: how far below the eye it lies, metres. Rain leaves a shine on it. */
+  deck?: number
+  /** Has a running fountain (its water is in meta.json) on a paved terrace this far below the eye, metres. */
+  fountain?: number
+  /** Hot drinks on the table, whose steam shows in still, dry air: [x, y] of each. */
+  mugs?: [[number, number], [number, number]]
+}
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter'
+export interface ScenePlace {
+  name: string; latitude: number; longitude: number; zone: string
+  /** Mean temperature of the coldest and the warmest month, for when its own report has not arrived. */
+  months: [number, number]
+}
+
+export const LAKE_CABIN: StageScene = {
+  id: 'lake-cabin', label: 'Lake cabin', dir: '/stage/lake-cabin', hfov: 58, aspect: 16 / 9,
+  horizon: 0.5 + 0.055 * 16 / 9, eyeHeight: 3.55, focusX: 0.66,
+  rings: [
+    { el: 4, az: [0, -45, -90, -135, -180, -225] },
+    { el: 18, az: [0, -45, -90, -135, -180, -225] },
+    { el: 42, az: [0, -60, -120, -180, -240] },
+    { el: 80, az: [-90] },
+  ],
+  lampScale: 1, chimney: { x: 0.836, y: 0.385, size: 0.012 },
+  home: { name: 'Jackson Lake, Wyoming', latitude: 43.89, longitude: -110.68, zone: 'America/Denver', months: [-9, 16] }, ground: 'follow', fireflies: true, air: 0.8, shore: 1500,
+}
+export const NORDIC_FJORD: StageScene = {
+  ...LAKE_CABIN, id: 'nordic-fjord', label: 'Nordic fjord', dir: '/stage/nordic-summer',
+  seasons: { summer: '/stage/nordic-summer', winter: '/stage/nordic-winter' }, cover: 'winter',
+  eyeHeight: 3.75, focusX: 0.7, chimney: { x: 0.6882, y: 0.3451, size: 0.007 },
+  home: { name: 'Ersfjord, Norway', latitude: 69.701, longitude: 18.585, zone: 'Europe/Oslo', months: [-4, 12] }, ground: 'home', fireflies: false, aurora: true, air: 1, shore: undefined,
+}
+export const FUJI_LAKE: StageScene = {
+  ...LAKE_CABIN, id: 'fuji-lake', label: 'Fuji lake', dir: '/stage/fuji-spring',
+  seasons: { spring: '/stage/fuji-spring', summer: '/stage/fuji-summer', autumn: '/stage/fuji-autumn', winter: '/stage/fuji-winter' }, cover: 'spring',
+  // By this lake, 830 m up, the cherries open in the second week of April and the maples turn in early November.
+  calendar: [[1, 'winter'], [91, 'spring'], [121, 'summer'], [294, 'autumn'], [335, 'winter']],
+  falling: { spring: [0.93, 0.76, 0.81, 1], autumn: [0.45, 0.14, 0.03, 1.7] },
+  eyeHeight: 2.85, focusX: 0.6, chimney: null, air: 0.5, shore: 930, clock: 'right',
+  home: { name: 'Lake Kawaguchi, Japan', latitude: 35.523, longitude: 138.746, zone: 'Asia/Tokyo', months: [-1, 23] }, ground: 'home', fireflies: false,
+}
+export const INDIA_LANE: StageScene = {
+  ...LAKE_CABIN, id: 'india-lane', label: 'Indian lane', dir: '/stage/india-lane',
+  eyeHeight: 2.1, focusX: 0.66, chimney: null, air: 1, shore: undefined, daylight: 1.6, puddles: true, terrace: 0.45, sunken: -0.3, rooms: true, flames: true, flag: [0.88, 0.235, 0.018],
+  home: { name: 'Ahmedabad, India', latitude: 23.03, longitude: 72.58, zone: 'Asia/Kolkata', months: [20, 33] }, ground: 'never', fireflies: false,
+}
+export const NEW_YORK: StageScene = {
+  ...LAKE_CABIN, id: 'new-york', label: 'New York terrace', dir: '/stage/new-york-summer',
+  seasons: { summer: '/stage/new-york-summer', winter: '/stage/new-york-winter' }, cover: 'summer',
+  // Flowers go out after the last frosts of April, and box and small firs take their place in November.
+  calendar: [[1, 'winter'], [105, 'summer'], [319, 'winter']],
+  horizon: 0.44, eyeHeight: 162, focusX: 0.24, chimney: null, air: 0.55, shore: undefined, clock: 'right', rooms: true, daylight: 1.6, city: true, deck: 2.4, mugs: [[0.204, 0.761], [0.1426, 0.767]],
+  home: { name: 'New York City', latitude: 40.764, longitude: -73.956, zone: 'America/New_York', months: [1, 25] }, ground: 'follow', fireflies: false,
+}
+export const ITALIAN_VILLA: StageScene = {
+  ...LAKE_CABIN, id: 'italian-villa', label: 'Italian villa', dir: '/stage/villa-summer',
+  seasons: { summer: '/stage/villa-summer', autumn: '/stage/villa-autumn', winter: '/stage/villa-winter' }, cover: 'summer',
+  // The lemon trees come out of the lemon house at the end of March and go back in at the start of December.
+  calendar: [[1, 'winter'], [84, 'summer'], [288, 'autumn'], [336, 'winter']],
+  falling: { autumn: [0.36, 0.12, 0.025, 1.5] },
+  horizon: 0.55, eyeHeight: 14.7, focusX: 0.4, chimney: null, air: 0.7, shore: undefined, clock: 'right', rooms: true, daylight: 1.35, fountain: 2.7,
+  home: { name: 'Varenna, Lake Como', latitude: 46.01, longitude: 9.28, zone: 'Europe/Rome', months: [4, 24] }, ground: 'follow', fireflies: true,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA]
+export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
+
+/** Days since the start of the year, from 1, by the viewer's calendar. */
+export const dayOfYear = (d: Date) => Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 1)) / 86_400_000) + 1
+/** The season to show at the real place, for a date and the state of its ground. */
+export function seasonOf(scene: StageScene, white: boolean, date: Date): Season {
+  if (white) return 'winter'
+  const day = dayOfYear(date)
+  return scene.calendar?.reduce((now, [from, s]) => day >= from ? s : now, scene.calendar[scene.calendar.length - 1][1]) ?? 'summer'
+}
+const pictures = new Map<string, StageScene>()
+/** The bake to show. The same object every time, so it can key an effect. */
+export function pictureFor(scene: StageScene, white: boolean, date: Date): StageScene {
+  const season = seasonOf(scene, white, date), dir = scene.seasons?.[season], drift = scene.falling?.[season]
+  if (!dir || (dir === scene.dir && !drift)) return scene
+  if (!pictures.has(dir)) pictures.set(dir, { ...scene, dir, drift })
+  return pictures.get(dir)!
+}
+export const thumbOf = (scene: StageScene) => `${scene.seasons?.[scene.cover ?? 'summer'] ?? scene.dir}/thumb.webp`
+
+export interface LayerWeight { name: string; weight: number }
+
+/** Bilinear weights over the baked directions; they always sum to 1. */
+export function lightWeights(scene: StageScene, azDeg: number, elDeg: number): LayerWeight[] {
+  const { rings } = scene
+  const el = Math.max(rings[0].el, Math.min(rings[rings.length - 1].el, elDeg))
+  let r = 0
+  while (r < rings.length - 2 && el > rings[r + 1].el) r++
+  const t = (el - rings[r].el) / (rings[r + 1].el - rings[r].el)
+  const out = new Map<string, number>()
+  const add = (ring: StageScene['rings'][number], w: number) => {
+    if (w < 1e-4) return
+    // Fold anything right of the picture onto the nearer end of the baked arc.
+    let az = ((azDeg % 360) + 360) % 360 - 360
+    const min = ring.az[ring.az.length - 1]
+    if (az < min) az = az < (min - 360) / 2 ? 0 : min
+    az = Math.min(0, Math.max(min, az))
+    let i = 0
+    while (i < ring.az.length - 2 && az < ring.az[i + 1]) i++
+    const a = ring.az[i], b = ring.az[i + 1] ?? a, f = a === b ? 0 : (az - a) / (b - a)
+    for (const [az2, w2] of [[a, 1 - f], [b, f]] as const) {
+      if (w * w2 > 1e-4) { const n = `sun_${ring.el}_${-az2}`; out.set(n, (out.get(n) ?? 0) + w * w2) }
+    }
+  }
+  add(rings[r], 1 - t); add(rings[r + 1], t)
+  return [...out].map(([name, weight]) => ({ name, weight }))
+}

@@ -1,22 +1,101 @@
+import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { lerpHex, type ScenePalette } from '../core/palette'
-import { bankY } from '../layers/geometry'
+import { albedoHex, lerpHex, type ScenePalette } from '../core/palette'
+import { unit } from '../core/lightTransport'
 import { toWorld } from './coords'
 import { buildFlowerField, buildGrassField, type FlowerInstance } from './vegetationPlacement'
+import { useWindClock } from './useWindClock'
+import { groundDepthAt as groundZAt } from './groundSurface'
 
 // Same shore-to-near-edge tilt GroundMesh.tsx / ShoreProps.tsx use, so grass
 // and flowers actually sit on the ground surface instead of floating in
 // front of or sinking behind it.
-const FAR_Z = 130
-const NEAR_Z = 260
-function groundZAt(x: number, y: number): number {
-  const shoreY = bankY(x)
-  const t = Math.max(0, Math.min(1, (y - shoreY) / (900 - shoreY)))
-  return FAR_Z + (NEAR_Z - FAR_Z) * t
-}
-
 const FLOWER_COLORS = ['#e8b4c8', '#f0d879', '#d9805f', '#c9d2f0']
+type WindShader = { uniforms: Record<string, { value: number }> }
+
+/**
+ * Wind is applied in the vertex shader so hundreds of instances can move
+ * without rebuilding their matrices on the CPU. Roots remain fixed and the
+ * bend grows toward the tip, which makes the field ripple instead of sliding
+ * as one rigid card.
+ */
+function WindMaterial({
+  color,
+  mode,
+  transparent = false,
+  map,
+  windScale = 1,
+}: {
+  color?: string
+  mode: 'grass' | 'stem' | 'flower'
+  transparent?: boolean
+  map?: THREE.Texture
+  windScale?: number
+}) {
+  const clock = useWindClock()
+  const material = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({
+      color: color ?? '#ffffff',
+      transparent,
+      alphaTest: map ? 0.15 : 0,
+      depthWrite: !transparent,
+      side: THREE.DoubleSide,
+      roughness: mode === 'flower' ? 0.55 : 0.9,
+      ...(map ? { map } : {}),
+    })
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = { value: 0 }
+      shader.uniforms.uWindSpeed = { value: 0 }
+      shader.uniforms.uWindDirX = { value: 1 }
+      shader.uniforms.uWindScale = { value: 1 }
+      shader.vertexShader = `
+        uniform float uWindTime;
+        uniform float uWindSpeed;
+        uniform float uWindDirX;
+        uniform float uWindScale;
+      ` + shader.vertexShader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+          vec3 transformed = vec3(position);
+          // Root X is shared by a flower's head and stem. Spatial waves
+          // travel across adjacent plants; only the fine flutter is hashed.
+          float rootX = instanceMatrix[3].x;
+          float instancePhase = rootX * 0.018;
+          float wind = clamp(uWindSpeed, 0.0, 1.0);
+          float heightFactor = ${mode === 'flower' ? '1.0' : 'clamp(position.y, 0.0, 1.0)'};
+          float gust = 0.65 + 0.35 * sin(uWindTime * 0.7 - rootX * 0.008);
+          float sway = wind * (0.65 + sin(uWindTime * (1.05 + wind * 1.4) - instancePhase) * 1.4) * gust;
+          sway += sin(uWindTime * 3.2 + rootX * 0.43) * wind * 0.15;
+          float growth = ${mode === 'grass' ? 'clamp(length(instanceMatrix[1].xyz) / 12.0, 0.0, 1.0)' : 'uWindScale'};
+          vec3 offset = vec3(sway * uWindDirX, 0.0, sway * 0.12) * heightFactor * heightFactor * growth;
+          // Convert WORLD displacement back into each scaled, rotated instance
+          // so a rotated petal follows exactly the stem tip underneath it.
+          transformed += vec3(
+            dot(offset, instanceMatrix[0].xyz) / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 0.0001),
+            dot(offset, instanceMatrix[1].xyz) / max(dot(instanceMatrix[1].xyz, instanceMatrix[1].xyz), 0.0001),
+            dot(offset, instanceMatrix[2].xyz) / max(dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz), 0.0001));
+        `,
+      )
+      m.userData.windShader = shader
+    }
+    m.customProgramCacheKey = () => `alpenglow-wind-${mode}`
+    return m
+  }, [color, map, mode, transparent])
+
+  useFrame(() => {
+    const shader = material.userData.windShader as WindShader | undefined
+    if (!shader) return
+    shader.uniforms.uWindTime.value = clock.elapsed
+    shader.uniforms.uWindSpeed.value = clock.windSpeed
+    shader.uniforms.uWindDirX.value = clock.windDirX
+    shader.uniforms.uWindScale.value = windScale
+  })
+
+  useEffect(() => () => material.dispose(), [material])
+  return <primitive object={material} attach="material" />
+}
 
 /**
  * Alpha-cutout petal silhouettes drawn once and shared across every
@@ -84,9 +163,15 @@ function usePetalTexture(kind: 'round' | 'star'): THREE.Texture {
 function useBladeGeometry(): THREE.BufferGeometry {
   const geo = useMemo(() => {
     const g = new THREE.BufferGeometry()
-    const positions = new Float32Array([-0.5, 0, 0, 0.5, 0, 0, 0, 1, 0])
-    g.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    g.setIndex([0, 1, 2])
+    const positions: number[] = []
+    const indices: number[] = []
+    for (let j = 0; j <= 5; j++) {
+      const t = j / 5, bend = t * t * 0.9, width = (1 - t) * 0.5
+      positions.push(bend - width, t, Math.sin(t * Math.PI) * 0.12, bend + width, t, 0)
+      if (j < 5) { const a = j * 2; indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+    }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    g.setIndex(indices)
     g.computeVertexNormals()
     return g
   }, [])
@@ -94,11 +179,11 @@ function useBladeGeometry(): THREE.BufferGeometry {
   return geo
 }
 
-function GrassField({ palette }: { palette: ScenePalette }) {
-  const blades = useMemo(() => buildGrassField(4242), [])
+function GrassField({ palette, snowCover }: { palette: ScenePalette; snowCover: number }) {
+  const blades = useMemo(() => buildGrassField(4242, 240), [])
   const bladeGeo = useBladeGeometry()
   const ref = useRef<THREE.InstancedMesh>(null)
-  const grassColor = lerpHex(palette.ramp[4], '#5c9a4a', 0.4)
+  const grassColor = lerpHex(lerpHex(albedoHex(palette.ramp[4]), '#5c9a4a', 0.4), '#938b6b', snowCover * 0.65)
 
   useEffect(() => {
     const mesh = ref.current
@@ -114,25 +199,27 @@ function GrassField({ palette }: { palette: ScenePalette }) {
       // blades a touch narrower, catching light differently), not just a
       // 2D bend in the same flat card every blade already was.
       dummy.rotation.set(0, (b.tiltDeg * Math.PI) / 180, (b.bendDeg * Math.PI) / 180)
-      dummy.scale.set(b.halfWidth * 2, b.height, 1)
+      const exposed = Math.max(0, b.height * 0.62 - snowCover * 20)
+      dummy.scale.set(b.halfWidth * 0.6, Math.max(0.001, exposed), 1)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
       mesh.setColorAt(i, base.clone().multiplyScalar(0.85 + b.colorJitter * 0.3))
     })
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-  }, [blades, grassColor])
+  }, [blades, grassColor, snowCover])
 
   if (blades.length === 0) return null
   return (
-    <instancedMesh ref={ref} args={[bladeGeo, undefined, blades.length]} count={blades.length}>
-      <meshStandardMaterial roughness={0.9} side={THREE.DoubleSide} />
+    <instancedMesh ref={ref} args={[bladeGeo, undefined, blades.length]} count={blades.length} frustumCulled={false}>
+      <WindMaterial mode="grass" />
     </instancedMesh>
   )
 }
 
-function FlowerField({ palette }: { palette: ScenePalette }) {
+function FlowerField({ palette, snowCover }: { palette: ScenePalette; snowCover: number }) {
   const flowers = useMemo(() => buildFlowerField(7777), [])
+  const exposed = Math.max(0.001, 1 - snowCover * 3)
   const roundFlowers = useMemo(() => flowers.filter((f) => f.species === 0), [flowers])
   const starFlowers = useMemo(() => flowers.filter((f) => f.species === 1), [flowers])
 
@@ -158,7 +245,7 @@ function FlowerField({ palette }: { palette: ScenePalette }) {
   const roundRef = useRef<THREE.InstancedMesh>(null)
   const starRef = useRef<THREE.InstancedMesh>(null)
   const stemRef = useRef<THREE.InstancedMesh>(null)
-  const stemColor = lerpHex(palette.ramp[4], '#3d6b32', 0.3)
+  const stemColor = lerpHex(albedoHex(palette.ramp[4]), '#3d6b32', 0.3)
 
   useEffect(() => {
     const mesh = stemRef.current
@@ -168,19 +255,19 @@ function FlowerField({ palette }: { palette: ScenePalette }) {
       const [wx, wy, wz] = toWorld(f.x, f.y, groundZAt(f.x, f.y) + 4)
       dummy.position.set(wx, wy, wz)
       dummy.rotation.set(0, 0, 0)
-      dummy.scale.set(1, 10 * f.scale, 1)
+      dummy.scale.set(exposed, 10 * f.scale * exposed, exposed)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
     })
     mesh.instanceMatrix.needsUpdate = true
-  }, [flowers])
+  }, [flowers, exposed])
 
   const placeHeads = (mesh: THREE.InstancedMesh | null, group: FlowerInstance[]) => {
     if (!mesh) return
     const dummy = new THREE.Object3D()
     const color = new THREE.Color()
     group.forEach((f, i) => {
-      const headHeight = 10 * f.scale
+      const headHeight = 10 * f.scale * exposed
       const [wx, wy, wz] = toWorld(f.x, f.y - headHeight, groundZAt(f.x, f.y) + 4.5)
       dummy.position.set(wx, wy, wz)
       // In-plane (Z axis) rotation, not Y: these are flat camera-facing
@@ -188,7 +275,7 @@ function FlowerField({ palette }: { palette: ScenePalette }) {
       // a Y-axis spin would turn a flower edge-on and nearly invisible for
       // roughly half of all instances at this field's full 0..360° range.
       dummy.rotation.set(0, 0, (f.rotDeg * Math.PI) / 180)
-      const s = 2.4 * f.scale
+      const s = 2.4 * f.scale * exposed
       dummy.scale.set(s, s, s)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
@@ -199,23 +286,23 @@ function FlowerField({ palette }: { palette: ScenePalette }) {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   }
 
-  useEffect(() => placeHeads(roundRef.current, roundFlowers), [roundFlowers])
-  useEffect(() => placeHeads(starRef.current, starFlowers), [starFlowers])
+  useEffect(() => placeHeads(roundRef.current, roundFlowers), [roundFlowers, exposed])
+  useEffect(() => placeHeads(starRef.current, starFlowers), [starFlowers, exposed])
 
   if (flowers.length === 0) return null
   return (
     <group>
-      <instancedMesh ref={stemRef} args={[stemGeo, undefined, flowers.length]} count={flowers.length}>
-        <meshStandardMaterial color={stemColor} roughness={0.9} />
+      <instancedMesh ref={stemRef} args={[stemGeo, undefined, flowers.length]} count={flowers.length} frustumCulled={false}>
+        <WindMaterial mode="stem" color={stemColor} windScale={exposed} />
       </instancedMesh>
       {roundFlowers.length > 0 && (
-        <instancedMesh ref={roundRef} args={[petalGeo, undefined, roundFlowers.length]} count={roundFlowers.length}>
-          <meshStandardMaterial map={roundTexture} transparent depthWrite={false} side={THREE.DoubleSide} roughness={0.55} />
+        <instancedMesh ref={roundRef} args={[petalGeo, undefined, roundFlowers.length]} count={roundFlowers.length} frustumCulled={false}>
+          <WindMaterial mode="flower" map={roundTexture} transparent windScale={exposed} />
         </instancedMesh>
       )}
       {starFlowers.length > 0 && (
-        <instancedMesh ref={starRef} args={[petalGeo, undefined, starFlowers.length]} count={starFlowers.length}>
-          <meshStandardMaterial map={starTexture} transparent depthWrite={false} side={THREE.DoubleSide} roughness={0.55} />
+        <instancedMesh ref={starRef} args={[petalGeo, undefined, starFlowers.length]} count={starFlowers.length} frustumCulled={false}>
+          <WindMaterial mode="flower" map={starTexture} transparent windScale={exposed} />
         </instancedMesh>
       )}
     </group>
@@ -230,11 +317,12 @@ function FlowerField({ palette }: { palette: ScenePalette }) {
  * at random intervals rather than one per grass tuft — so the meadow reads
  * as wild growth, not a planted grid.
  */
-export function VegetationInstances({ palette }: { palette: ScenePalette }) {
+export function VegetationInstances({ palette, snowCover = 0 }: { palette: ScenePalette; snowCover?: number }) {
+  const snow = unit(snowCover)
   return (
-    <group>
-      <GrassField palette={palette} />
-      <FlowerField palette={palette} />
+    <group userData={{ excludeFromWaterReflection: true }}>
+      <GrassField palette={palette} snowCover={snow} />
+      <FlowerField palette={palette} snowCover={snow} />
     </group>
   )
 }

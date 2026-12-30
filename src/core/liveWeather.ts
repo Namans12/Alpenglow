@@ -72,6 +72,8 @@ export interface LiveWeatherOptions {
   longitude?: number
   /** Resolve a place name for the coordinates. Costs one extra request. */
   resolvePlace?: boolean
+  /** Where the last good report is kept; give each simultaneous use its own. */
+  cacheKey?: string
 }
 
 interface CachedPayload {
@@ -82,9 +84,9 @@ interface CachedPayload {
   fetchedAt: number
 }
 
-const readCache = (): CachedPayload | undefined => {
+const readCache = (key: string): CachedPayload | undefined => {
   try {
-    const raw = localStorage.getItem(CACHE_KEY)
+    const raw = localStorage.getItem(key)
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as CachedPayload
     return typeof parsed?.weather?.cloudDensity === 'number' ? parsed : undefined
@@ -93,9 +95,9 @@ const readCache = (): CachedPayload | undefined => {
   }
 }
 
-const writeCache = (payload: CachedPayload) => {
+const writeCache = (key: string, payload: CachedPayload) => {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(payload))
+    localStorage.setItem(key, JSON.stringify(payload))
   } catch {
     // private mode / quota — caching is best-effort
   }
@@ -126,6 +128,7 @@ export function useLiveWeather(
     latitude: fixedLat,
     longitude: fixedLon,
     resolvePlace = false,
+    cacheKey = CACHE_KEY,
   } = opts
 
   const [state, setState] = useState<LiveWeather>({
@@ -150,6 +153,7 @@ export function useLiveWeather(
 
     let cancelled = false
     let timer: ReturnType<typeof setInterval> | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
     const controllers = new Set<AbortController>()
 
     const withTimeout = () => {
@@ -252,7 +256,7 @@ export function useLiveWeather(
           loading: false,
           error: undefined,
         })
-        writeCache({ weather, latitude: lat, longitude: lon, place: placeName, fetchedAt: now })
+        writeCache(cacheKey, { weather, latitude: lat, longitude: lon, place: placeName, fetchedAt: now })
       } catch (err) {
         if (cancelled) return
         const message = err instanceof Error ? err.message : 'fetch failed'
@@ -280,7 +284,11 @@ export function useLiveWeather(
 
     // Seed from the last good payload so an offline reload still shows real
     // conditions instead of snapping back to the simulation.
-    const cached = readCache()
+    const saved = readCache(cacheKey)
+    const elsewhere = (lat?: number, lon?: number) => typeof fixedLat === 'number' && typeof fixedLon === 'number' && lat !== undefined && lon !== undefined && (Math.abs(lat - fixedLat) > 0.05 || Math.abs(lon - fixedLon) > 0.05)
+    const cached = saved && !elsewhere(saved.latitude, saved.longitude) ? saved : undefined
+    airQuality.current = place.current = undefined
+    if (!cached) setState((prev) => (elsewhere(prev.latitude, prev.longitude) ? { ...prev, weather: undefined, place: undefined, loading: true } : prev))
     if (cached) {
       setState({
         weather: cached.weather,
@@ -295,10 +303,12 @@ export function useLiveWeather(
     if (typeof fixedLat === 'number' && typeof fixedLon === 'number') {
       start(fixedLat, fixedLon)
     } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => start(position.coords.latitude, position.coords.longitude),
-        () => {
+      const locate = () => navigator.geolocation.getCurrentPosition(
+        (position) => { if (!cancelled) start(position.coords.latitude, position.coords.longitude) },
+        (failure) => {
           if (cancelled) return
+          // Refused is an answer. Anything else may pass: a screen left on all day must not stay on made-up weather.
+          if (failure?.code !== 1) retry = setTimeout(locate, 60_000)
           setState((prev) => ({
             ...prev,
             loading: false,
@@ -307,6 +317,7 @@ export function useLiveWeather(
         },
         { maximumAge: 3_600_000, timeout: 10_000 },
       )
+      locate()
     } else {
       setState((prev) => ({ ...prev, loading: false, error: 'geolocation unsupported' }))
     }
@@ -329,13 +340,14 @@ export function useLiveWeather(
     return () => {
       cancelled = true
       if (timer) clearInterval(timer)
+      clearTimeout(retry)
       controllers.forEach((c) => c.abort())
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onWake)
         window.removeEventListener('online', onWake)
       }
     }
-  }, [enabled, fixedLat, fixedLon, resolvePlace])
+  }, [enabled, fixedLat, fixedLon, resolvePlace, cacheKey])
 
   return state
 }

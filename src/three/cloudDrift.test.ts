@@ -9,8 +9,10 @@ describe('cloudDriftX', () => {
   })
 
   it('is periodic across its own period', () => {
-    // cumulus period is 150s per the layer table.
-    expect(cloudDriftX(puff, 10)).toBeCloseTo(cloudDriftX(puff, 160), 5)
+    // Cumulus has a 150s calm-air period, shortened by the shared wind clock.
+    const windFactor = 0.55 + 0.2 * 1.45
+    const period = 150 / windFactor
+    expect(cloudDriftX(puff, 10, 0.2)).toBeCloseTo(cloudDriftX(puff, 10 + period, 0.2), 5)
   })
 
   it('stays within each layer\'s configured amplitude', () => {
@@ -39,5 +41,12 @@ describe('cloudDriftX', () => {
       if (Math.abs(cloudDriftX(cirrus, t) - cloudDriftX(stratus, t)) > 1) differs++
     }
     expect(differs).toBeGreaterThan(5)
+  })
+
+  it('wind speed changes the travel rate and direction reverses coherently', () => {
+    const calm = cloudDriftX(puff, 37, 0)
+    const windy = cloudDriftX(puff, 37, 1)
+    expect(windy).not.toBeCloseTo(calm, 3)
+    expect(cloudDriftX(puff, 37, 0.6, -1)).toBeCloseTo(-cloudDriftX(puff, 37, 0.6, 1), 8)
   })
 })

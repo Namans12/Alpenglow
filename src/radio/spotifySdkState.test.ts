@@ -27,6 +27,11 @@ function state(overrides: Partial<SpotifySdkPlaybackState> = {}): SpotifySdkPlay
 }
 
 describe('sdkStateToTrack', () => {
+  it('keeps album artwork for the dock and compact disc without requiring playlist API access', () => {
+    const s = state()
+    s.track_window.current_track.album = { images: [{ url: 'https://i.scdn.co/image/example' }] }
+    expect(sdkStateToTrack(s)?.imageUrl).toBe('https://i.scdn.co/image/example')
+  })
   // This mapping is the whole reason now-playing survives a 403 on the
   // playlist endpoints: it comes from the Web Playback SDK, not the Web API.
   it('maps an SDK playback state to a track', () => {
