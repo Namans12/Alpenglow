@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
 import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth } from './drive'
-import { INDIA_LANE, ITALIAN_VILLA, KYOTO_GARDEN, LAKE_CABIN, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
+import { INDIA_LANE, ITALIAN_VILLA, KYOTO_GARDEN, LAKE_CABIN, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
 import { cloudLook, cropFor, jumped } from './StageRenderer'
 import { PRESETS } from '../ui/presets'
 import { clockLongitude, skyPositions } from '../core/ephemeris'
@@ -99,7 +99,7 @@ describe('computeStage', () => {
   })
   it('takes the sunset out of the haze under heavy cloud, not under scattered cloud', () => {
     const low = (c: number) => computeStage(LAKE_CABIN, at(17.5), 26.9, { ...clear, cloudDensity: c }).clouds.low
-    expect(hazeGrey(low(0.3))).toBe(0); expect(hazeGrey(low(0.5))).toBeLessThan(0.1); expect(hazeGrey(low(0.8))).toBeGreaterThan(0.85); expect(hazeGrey(low(1))).toBe(1)
+    expect(hazeGrey(low(0.2))).toBe(0); expect(hazeGrey(low(0.3))).toBeLessThan(0.15); expect(hazeGrey(low(0.6))).toBeGreaterThan(0.85); expect(hazeGrey(low(1))).toBe(1)
   })
   it('lets the city light its own haze at night, and only there', () => {
     const red = (scene: typeof NEW_YORK, h: number) => { const c = computeStage(scene, at(h), 26.9, { ...clear, cloudDensity: 1 }).fogColor; return c[0] / c[2] }
@@ -141,6 +141,11 @@ describe('computeStage', () => {
     expect(UDAIPUR_LAKE.ground).toBe('never')
     const flames = (w: Partial<typeof clear>) => computeStage(UDAIPUR_LAKE, at(20.5), 24, { ...clear, ...w }).flames
     expect(flames({})).toBeGreaterThan(0.9); expect(flames({ rainIntensity: 0.6 })).toBe(0)
+  })
+  it('takes the maple street through its seasons, with maple leaves falling only in autumn', () => {
+    const p = (month: number, day: number, white = false) => pictureFor(MAPLE_STREET, white, new Date(2026, month - 1, day))
+    expect(p(5, 10).dir).toContain('spring'); expect(p(7, 1).dir).toContain('summer'); expect(p(10, 10).dir).toContain('autumn'); expect(p(1, 15).dir).toContain('winter'); expect(p(10, 10, true).dir).toContain('winter')
+    expect(p(10, 10).drift?.[4]).toBe(1); expect(p(7, 1).drift).toBeUndefined(); expect(p(1, 15).drift).toBeUndefined()
   })
   it('sends the carp to the bottom in the cold, and keeps them out of every other water', () => {
     const koi = (w: Partial<typeof clear>, scene = KYOTO_GARDEN) => computeStage(scene, at(12), 35, { ...clear, ...w }).koi

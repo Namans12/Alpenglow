@@ -372,7 +372,7 @@ export class StageRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.flyBuffer); gl.bufferData(gl.ARRAY_BUFFER, this.petals, gl.DYNAMIC_DRAW)
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16)
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-    this.programs.petals.use({ uPx: h / 1080, uLobes: lobes, uColor: [red, green, blue], uAmb: s.skyFront.map((x, k) => (x + s.skyBack[k]) * 0.5), uSunlit: s.key.map(x => x * 0.55), uExposure: s.exposure })
+    this.programs.petals.use({ uPx: h / 1080, uLobes: lobes, uColor: [red, green, blue], uAmb: s.skyFront.map((x, k) => (x + s.skyBack[k]) * 0.5), uSunlit: s.key.map(x => x * 0.55), uLit: [1, 0.66, 0.36].map(x => x * s.lamps * (this.scene.streetlit ?? 0) / s.exposure), uExposure: s.exposure })
     gl.drawArrays(gl.POINTS, 0, PETALS); gl.disable(gl.BLEND); gl.disableVertexAttribArray(0); gl.disableVertexAttribArray(1)
   }
 

@@ -82,12 +82,25 @@ if 'nosnow' not in S and not os.path.exists(f'{out}/snow.exr'):
         plant = any(k in m.name for k in ('grass_', 'dandelion', 'celandine', 'shrub', 'fern', 'mosstuft'))
         if b.type == 'BSDF_TRANSLUCENT' and not plant or m.get('dry'): continue  # 'dry': it stands under a roof
         mx = tt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs[7].default_value = (.82, .85, .9, 1); i = b.inputs['Base Color' if b.type == 'BSDF_PRINCIPLED' else 'Color']
-        if plant: mx.inputs[0].default_value = .86 if m.name != 'mosstuft' else .97  # snow lies over moss, not on it
+        if m.name.split('.')[0] in S.get('buried', '').split(','): mx.inputs[0].default_value = .97; mx.inputs[7].default_value = (1., 1., 1., 1)  # litter and short grass vanish under it; white, for the shade between them is already in the light
+        elif plant: mx.inputs[0].default_value = .86 if m.name != 'mosstuft' else .97  # snow lies over moss, not on it
         else:
             g = tt.nodes.new('ShaderNodeNewGeometry'); x = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Normal'], x.inputs[0]); n = tt.nodes.new('ShaderNodeTexNoise'); n.inputs['Scale'].default_value = .02 if m.name == 'mountain' else 3.; n.inputs['Detail'].default_value = 8; tt.links.new(g.outputs['Position'], n.inputs['Vector'])
             q = tt.nodes.new('ShaderNodeMath'); q.operation = 'MULTIPLY_ADD'; q.inputs[1].default_value = .5; tt.links.new(n.outputs[0], q.inputs[0]); tt.links.new(x.outputs[2], q.inputs[2]); r = tt.nodes.new('ShaderNodeMapRange'); r.interpolation_type = 'SMOOTHSTEP'
             lo = {'mountain': .78, 'ground': .5}.get(m.name, .32 if 'twig' in m.name else .55); r.inputs[1].default_value = lo; r.inputs[2].default_value = lo + .3; tt.links.new(q.outputs[0], r.inputs[0])
             z = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Position'], z.inputs[0]); dry = tt.nodes.new('ShaderNodeMapRange'); dry.inputs[1].default_value = .0; dry.inputs[2].default_value = .06; tt.links.new(z.outputs[2], dry.inputs[0])
+            if m.get('tread'):  # a road: wheels have worn two pairs of tracks through the snow, with slush along their edges. Its hollows lie below 0, so height says nothing here
+                def op(kind, a, b_=0., c_=0.):
+                    o_ = tt.nodes.new('ShaderNodeMath'); o_.operation = kind
+                    for s_, v_ in zip(o_.inputs, (a, b_, c_)):
+                        if isinstance(v_, float): s_.default_value = v_
+                        else: tt.links.new(v_, s_)
+                    return o_.outputs[0]
+                def fleck(sc, along, rough):
+                    mp = tt.nodes.new('ShaderNodeVectorMath'); mp.operation = 'MULTIPLY'; mp.inputs[1].default_value = (1., along, 1.); tt.links.new(g.outputs['Position'], mp.inputs[0]); t_ = tt.nodes.new('ShaderNodeTexNoise'); t_.inputs['Scale'].default_value = sc; t_.inputs['Detail'].default_value = 9; t_.inputs['Roughness'].default_value = rough; tt.links.new(mp.outputs[0], t_.inputs['Vector']); return t_.outputs[0]
+                at = tt.nodes.new('ShaderNodeAttribute'); at.attribute_name = 'tread'; wheels = op('POWER', at.outputs['Fac'], 1.5); wheels = op('MULTIPLY', wheels, op('MULTIPLY_ADD', fleck(.35, .12, .5), 1.1, .35))
+                fine = op('SUBTRACT', fleck(7., .30, .78), .5); broad = op('SUBTRACT', fleck(1.3, .22, .6), .5); deep = op('ADD', op('MULTIPLY_ADD', wheels, -1.05, .92), op('ADD', op('MULTIPLY', fine, 1.9), op('MULTIPLY', broad, 1.1)))
+                tt.links.new(deep, r.inputs[0]); r.inputs[1].default_value = .0; r.inputs[2].default_value = .85; mx.inputs[7].default_value = (.72, .75, .80, 1); dry.inputs[1].default_value = -1.; dry.inputs[2].default_value = -.9
             k = tt.nodes.new('ShaderNodeMath'); k.operation = 'MULTIPLY'; tt.links.new(r.outputs[0], k.inputs[0]); tt.links.new(dry.outputs[0], k.inputs[1]); tt.links.new(k.outputs[0], mx.inputs[0])
         if i.links: tt.links.new(i.links[0].from_socket, mx.inputs[6])
         else: mx.inputs[6].default_value = i.default_value

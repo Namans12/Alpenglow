@@ -113,7 +113,7 @@ export function flySeason(date: Date, latitude: number): number {
   return smooth(115 - wide, 140 - wide, at) * (1 - smooth(215 + wide, 245 + wide, at))
 }
 /** How far haze near the ground has lost the colours of a clear sky: it is lit by the whole sky, not just the gaps in the cloud. */
-export const hazeGrey = (low: number): number => smooth(0.42, 0.82, low)
+export const hazeGrey = (low: number): number => smooth(0.2, 0.62, low)
 
 /** Thick fog is close to white: many bounces inside it even out the colours that reach it. */
 const plain = (c: RGB, k: number): RGB => mix3(c, mul3([0.98, 1, 1.03], luminance(c)), k)

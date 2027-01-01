@@ -517,11 +517,13 @@ void main(){
 /** Petals or leaves on the air: small turning shapes, lit like everything else in the picture. */
 export const PETAL_VERT = `#version 300 es
 layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform float uPx; out vec4 v; void main(){ gl_Position = vec4(a.xy, 0., 1.); gl_PointSize = a.z * uPx; v = vec4(a.w, b.xyz); }`
-export const PETAL_FRAG = HEAD + `in vec4 v; uniform vec3 uColor, uAmb, uSunlit; uniform float uExposure, uLobes; out vec4 o;` + TONE + `
+export const PETAL_FRAG = HEAD + `in vec4 v; uniform vec3 uColor, uAmb, uSunlit, uLit; uniform float uExposure, uLobes; out vec4 o;` + TONE + `
 void main(){
   vec2 p = (gl_PointCoord - .5) * 2.; float c = cos(v.y), s = sin(v.y); p = mat2(c, -s, s, c) * p; p.x /= max(abs(v.z), .16); // turned towards or away from us
   float r = length(vec2(p.x * 1.35, p.y)), notch = .16 * smoothstep(.35, 0., abs(p.x)) * step(0., p.y);
-  if (uLobes > .5) { r = length(p) / (.36 + .72 * pow(abs(cos(atan(p.x, p.y) * 2.5)), 1.6)); notch = 0.; } // a maple leaf: five points
-  float edge = 1. - smoothstep(.62 - v.w, .8 + v.w, r + notch); vec3 lit = uColor * (uAmb + uSunlit * (.25 + .75 * abs(v.z)));
+  if (uLobes > .5) { // a maple leaf: five pointed lobes, the middle one longest, and a stalk
+    float a = abs(atan(p.x, p.y)), one = 1. - a * 1.25, two = .97 - abs(a - .98) * 1.2, low = .74 - abs(a - 1.92) * 1.1, out_ = max(max(one, two), max(low, .36 * smoothstep(3.1, 2.2, a) + .08)) + .035 * sin(a * 17.);
+    r = min(length(p) / max(out_, .05) * .72, p.y < 0. && p.y > -.8 ? abs(p.x) * 11. : 9.); notch = 0.; }
+  float edge = 1. - smoothstep(.62 - v.w, .8 + v.w, r + notch); vec3 lit = uColor * (uAmb + uLit + uSunlit * (.25 + .75 * abs(v.z)));
   o = vec4(tone(lit * uExposure), edge * v.x);
 }`

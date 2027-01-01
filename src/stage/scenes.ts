@@ -30,6 +30,8 @@ export interface StageScene {
   falling?: Partial<Record<Season, [number, number, number, number, number?]>>
   /** Set on the picture being shown: what is falling in it. */
   drift?: [number, number, number, number, number?]
+  /** How strongly the lamps light the leaves that drift past. */
+  streetlit?: number
   /** How bright the eye takes daylight here; more than 1 where walls shade most of the picture. */
   daylight?: number
   /** Haziness of the air by comparison with the other places; 1 when absent. */
@@ -139,7 +141,16 @@ export const UDAIPUR_LAKE: StageScene = {
   horizon: 0.5, eyeHeight: 3.75, focusX: 0.8, chimney: null, air: 1, shore: 740, rooms: true, flames: true,
   home: { name: 'Lake Pichola, Udaipur', latitude: 24.57, longitude: 73.683, zone: 'Asia/Kolkata', months: [16, 32] }, ground: 'never', fireflies: false,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE]
+export const MAPLE_STREET: StageScene = {
+  ...LAKE_CABIN, id: 'maple-street', label: 'Maple street', dir: '/stage/street-spring',
+  seasons: { spring: '/stage/street-spring', summer: '/stage/street-summer', autumn: '/stage/street-autumn', winter: '/stage/street-winter' }, cover: 'autumn',
+  // Maples leaf out in the last days of April, turn in late September and are bare by the second week of November.
+  calendar: [[1, 'winter'], [115, 'spring'], [152, 'summer'], [270, 'autumn'], [315, 'winter']],
+  falling: { spring: [0.93, 0.76, 0.81, 1], autumn: [0.36, 0.15, 0.035, 1.7, 1] },
+  horizon: 0.58, eyeHeight: 1.62, focusX: 0.8, chimney: null, air: 1, shore: undefined, puddles: true, terrace: 0.16, rooms: true, daylight: 1.7, streetlit: 0.2,
+  home: { name: 'Woodstock, Vermont', latitude: 43.624, longitude: -72.519, zone: 'America/New_York', months: [-8, 20] }, ground: 'follow', fireflies: true,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */

@@ -69,6 +69,7 @@ def view(v):
         if n == 'snow': return n, np.sqrt(np.clip(grade(np.maximum(h('DiffCol', 'RGB'), alb) if city else h('DiffCol', 'RGB'), v), 0, None)), q
         if n == 'lamps':
             ref = read(f'{src}/main/lamps.exr')('Combined', 'RGB').max(-1); meta['lampScale'] = float(np.percentile(ref[ref > .002], 99.85 if city else 98.5))
+            if os.path.exists(f'{src}/../lamps.json'): meta['lampScale'] = json.load(open(f'{src}/../lamps.json'))['scale']  # street lamps must outshine the walls they light
             y = x / meta['lampScale']; y = y / np.maximum(y.max(-1, keepdims=True), 1)  # a bulb too bright to show keeps its colour
             if v == 'main':
                 z = np.minimum(y, 2)[:y.shape[0] // 8 * 8].reshape(y.shape[0] // 8, 8, y.shape[1] // 8, 8, 3).mean((1, 3)); out = np.zeros_like(z)
