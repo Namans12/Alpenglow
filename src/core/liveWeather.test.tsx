@@ -157,6 +157,28 @@ describe('useLiveWeather', () => {
     expect(result.current.latitude).toBe(28)
   })
 
+  it('tries again a minute after a lost request, and stops once it is gone from the page', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetch = vi.fn<(url: string) => Promise<unknown>>(async () => { throw new Error('offline') })
+      vi.stubGlobal('fetch', fetch)
+      const forecasts = () => fetch.mock.calls.filter(([url]) => url.includes('/v1/forecast')).length
+      const { result, unmount } = renderHook(() => useLiveWeather({ latitude: 28, longitude: 77 }))
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      expect(forecasts()).toBe(1); expect(result.current.weather).toBeUndefined()
+      fetch.mockImplementation(okJson({ current: CURRENT }) as never)
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(forecasts()).toBe(2); expect(result.current.weather).toBeDefined(); expect(result.current.error).toBeUndefined()
+      await act(() => vi.advanceTimersByTimeAsync(120_000))
+      expect(forecasts()).toBe(2)
+      fetch.mockImplementation(async () => { throw new Error('offline') })
+      await act(() => vi.advanceTimersByTimeAsync(430_000))
+      expect(forecasts()).toBe(3); unmount()
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(forecasts()).toBe(3)
+    } finally { vi.useRealTimers() }
+  })
+
   it('treats an error body returned with HTTP 200 as a failure', async () => {
     vi.stubGlobal(
       'fetch',

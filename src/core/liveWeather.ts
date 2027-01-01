@@ -19,6 +19,7 @@ const FORECAST_TTL_MS = 10 * 60_000
 const AIR_QUALITY_TTL_MS = 45 * 60_000
 const PLACE_TTL_MS = 7 * 24 * 3_600_000
 const REQUEST_TIMEOUT_MS = 8_000
+const RETRY_MS = 60_000
 const CACHE_KEY = 'rtl.liveWeather.v2'
 
 const CURRENT_FIELDS = [
@@ -259,6 +260,9 @@ export function useLiveWeather(
         writeCache(cacheKey, { weather, latitude: lat, longitude: lon, place: placeName, fetchedAt: now })
       } catch (err) {
         if (cancelled) return
+        // One lost request must not leave the screen on old or made-up weather until the next round.
+        clearTimeout(retry)
+        retry = setTimeout(() => void load(lat, lon), RETRY_MS)
         const message = err instanceof Error ? err.message : 'fetch failed'
         // Only surface an error when there is nothing cached to show.
         setState((prev) => ({
@@ -308,7 +312,7 @@ export function useLiveWeather(
         (failure) => {
           if (cancelled) return
           // Refused is an answer. Anything else may pass: a screen left on all day must not stay on made-up weather.
-          if (failure?.code !== 1) retry = setTimeout(locate, 60_000)
+          if (failure?.code !== 1) retry = setTimeout(locate, RETRY_MS)
           setState((prev) => ({
             ...prev,
             loading: false,

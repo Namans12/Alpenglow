@@ -26,10 +26,10 @@ export interface StageScene {
   seasons?: Partial<Record<Season, string>>
   /** First day of the year of each season at the real place. Without one, only the snow changes the picture. */
   calendar?: [day: number, season: Season][]
-  /** What comes down from the tree in a season, as [red, green, blue, size]. */
-  falling?: Partial<Record<Season, [number, number, number, number]>>
+  /** What comes down from the tree in a season, as [red, green, blue, size], and 1 for the five points of a maple leaf. */
+  falling?: Partial<Record<Season, [number, number, number, number, number?]>>
   /** Set on the picture being shown: what is falling in it. */
-  drift?: [number, number, number, number]
+  drift?: [number, number, number, number, number?]
   /** How bright the eye takes daylight here; more than 1 where walls shade most of the picture. */
   daylight?: number
   /** Haziness of the air by comparison with the other places; 1 when absent. */
@@ -60,6 +60,8 @@ export interface StageScene {
   deck?: number
   /** Has a running fountain (its water is in meta.json) on a paved terrace this far below the eye, metres. */
   fountain?: number
+  /** We stand under the roof of a house beside a pond: how far the house turns from the view, radians, metres to the drip line beside us and to the end of the eaves ahead. */
+  eaves?: { turn: number; side: number; end: number }
   /** Hot drinks on the table, whose steam shows in still, dry air: [x, y] of each. */
   mugs?: [[number, number], [number, number]]
 }
@@ -119,7 +121,17 @@ export const ITALIAN_VILLA: StageScene = {
   horizon: 0.55, eyeHeight: 14.7, focusX: 0.4, chimney: null, air: 0.7, shore: undefined, clock: 'right', rooms: true, daylight: 1.35, fountain: 2.7,
   home: { name: 'Varenna, Lake Como', latitude: 46.01, longitude: 9.28, zone: 'Europe/Rome', months: [4, 24] }, ground: 'follow', fireflies: true,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA]
+export const KYOTO_GARDEN: StageScene = {
+  ...LAKE_CABIN, id: 'kyoto-garden', label: 'Kyoto garden', dir: '/stage/kyoto-spring',
+  seasons: { spring: '/stage/kyoto-spring', summer: '/stage/kyoto-summer', autumn: '/stage/kyoto-autumn', winter: '/stage/kyoto-winter' }, cover: 'autumn',
+  // Cherries open in the last days of March; the maples turn in the second week of November and are bare by mid-December.
+  calendar: [[1, 'winter'], [84, 'spring'], [121, 'summer'], [312, 'autumn'], [346, 'winter']],
+  falling: { spring: [0.93, 0.76, 0.81, 1], autumn: [0.30, 0.055, 0.016, 1.8, 1] },
+  horizon: 0.44, eyeHeight: 2.45, focusX: 0.55, chimney: null, air: 1, shore: undefined, rooms: true, daylight: 3, lampScale: 0.75, fountain: 1.88, mugs: [[0.8037, 0.8212], [0.7853, 0.772]],
+  eaves: { turn: Math.atan(0.25), side: 0.786, end: 11.5 },
+  home: { name: 'Kyoto, Japan', latitude: 35.03, longitude: 135.79, zone: 'Asia/Tokyo', months: [4, 28] }, ground: 'follow', fireflies: true,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */

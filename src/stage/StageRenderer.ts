@@ -3,7 +3,8 @@ import type { StageState } from './drive'
 import type { Atmosphere } from './atmosphere'
 import { flagFlight, hazeGrey, luminance } from './drive'
 import { cityGlow, SKY_H, SKY_W } from './atmosphere'
-import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_GARDEN, COMPOSE_RIVER, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, RELIGHT, VERT } from './shaders'
+import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_GARDEN, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, RELIGHT, VERT } from './shaders'
+import { KOI, koiAt } from './koi'
 
 type GL = WebGL2RenderingContext
 type Uniform = number | readonly number[]
@@ -118,7 +119,7 @@ export class StageRenderer {
     const need = Math.max(window.innerWidth, window.innerHeight * scene.aspect) * Math.min(window.devicePixelRatio || 1, 1.5)
     const w = need <= 1500 ? 1600 : need <= 2050 ? 2048 : 2560
     this.size = { w, h: Math.round(w / scene.aspect) }
-    const compose = new Program(gl, COMPOSE_VERT, scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : COMPOSE)
+    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : COMPOSE)
     this.programs = { noise: new Program(gl, VERT, NOISE), pair: new Program(gl, VERT, PAIR), clouds: new Program(gl, VERT, CLOUDS), aurora: new Program(gl, VERT, AURORA), relight: new Program(gl, VERT, RELIGHT), compose, wet: scene.deck ? new Program(gl, COMPOSE_VERT, COMPOSE_WET) : compose, flies: new Program(gl, FIREFLY_VERT, FIREFLY_FRAG), petals: new Program(gl, PETAL_VERT, PETAL_FRAG), flames: new Program(gl, FIREFLY_VERT, FLAME_FRAG), flag: new Program(gl, FLAG_VERT, FLAG_FRAG), falls: new Program(gl, FALL_VERT, FALL_FRAG) }
     gl.bindVertexArray(gl.createVertexArray())
     this.makeNoise(96)
@@ -346,6 +347,7 @@ export class StageRenderer {
       uWind: s.wind, uWindDir: s.windDir, uRain: s.rain, uSnow: s.snow, uSmoke: scene.mugs ? s.steam : s.fireflies > 0.6 ? 0.35 : 0.8, uMug2: scene.mugs?.[1] ?? [0, 0], uDeck: [scene.deck ?? 0, scene.deck ? s.wet : 0], uKeyLum: luminance(s.key), uCA: shift(a.at), uCB: shift(b.at), uMoon: [s.moon.az, s.moon.el, 1 / s.exposure, s.moon.visible], uMoonLit: s.moon.lit, uMoonPose: [s.moon.axis, s.moon.size], uMoonLight: s.moon.light,
       uChimney: scene.chimney ? [scene.chimney.x, scene.chimney.y, scene.chimney.size, 1] : scene.mugs ? [...scene.mugs[0], 0.07, 0.17] : [0, 0, 0, 1], uFogColor: s.fogColor, uAir: airFor(scene, s), uPuddles: [scene.puddles ? 1 : 0, s.wet, scene.terrace ?? 0, scene.sunken ?? 0], uFoot: footOf(scene), uEve: scene.city ? s.lamps * (1 - s.night) * (1 - s.fog) : 0, uKey: s.key, uKeyDir: this.keyDir(s), uDrift: this.drift, uBolt: [this.bolt, 0],
       ...(scene.fountain && this.meta.fountain ? { uSnowLies: s.snowCover, uGarden: [scene.fountain, s.wet, s.flow, s.rain], uBasin0: this.meta.fountain.pools[0], uBasin1: this.meta.fountain.pools[1], uBasin2: this.meta.fountain.pools[2] } : {}),
+      ...(scene.eaves ? { uEaves: [Math.cos(scene.eaves.turn), Math.sin(scene.eaves.turn), scene.eaves.side, scene.eaves.end], uKoiUp: s.koi, ...Object.fromEntries(Array.from({ length: KOI }, (_, i) => [`uKoi[${i}]`, koiAt(i, this.clock)])) } : {}),
     }, { uSky: this.skyTex, uDirect: this.main.tex[0], uAmbientT: this.main.tex[1], uAlpha: T('alpha'), uDepth: T('depth'), uWater: T('water'), uVeg: T('veg'), uMDirect: this.mirror.tex[0], uMAmbient: this.mirror.tex[1], uMDepth: T('mirror_depth'), uCloudA: a.t.tex[0], uCloudB: b.t.tex[0], uGlow: T('glow'), uAurora: this.aurora?.tex[0] ?? this.skyTex, uMoonTex: T('moon') }, this.volume)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (scene.flag && this.meta.flag) this.drawFlag(s, scene.flag, this.meta.flag, crop, dt * (this.calm ? 0.35 : 1))
@@ -357,7 +359,7 @@ export class StageRenderer {
   }
 
   /** A few petals let go of the tree; more, and further, when the wind gets up. Rain keeps them down. */
-  private drawPetals(s: StageState, [red, green, blue, size]: number[], crop: number[], h: number) {
+  private drawPetals(s: StageState, [red, green, blue, size, lobes = 0]: NonNullable<StageScene['drift']>, crop: number[], h: number) {
     const { gl } = this, t = this.clock, busy = (0.3 + 0.7 * Math.min(1, s.wind * 1.6)) * (1 - 0.8 * Math.min(1, s.rain * 2)) * (1 - Math.min(1, s.snow * 3))
     for (let i = 0; i < PETALS; i++) {
       const life = 11 + 8 * hash(i, 1), turn = t / life + hash(i, 2), n = Math.floor(turn), f = turn - n, r = (k: number) => hash(i + n * 53, k)
@@ -370,7 +372,7 @@ export class StageRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.flyBuffer); gl.bufferData(gl.ARRAY_BUFFER, this.petals, gl.DYNAMIC_DRAW)
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16)
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-    this.programs.petals.use({ uPx: h / 1080, uColor: [red, green, blue], uAmb: s.skyFront.map((x, k) => (x + s.skyBack[k]) * 0.5), uSunlit: s.key.map(x => x * 0.55), uExposure: s.exposure })
+    this.programs.petals.use({ uPx: h / 1080, uLobes: lobes, uColor: [red, green, blue], uAmb: s.skyFront.map((x, k) => (x + s.skyBack[k]) * 0.5), uSunlit: s.key.map(x => x * 0.55), uExposure: s.exposure })
     gl.drawArrays(gl.POINTS, 0, PETALS); gl.disable(gl.BLEND); gl.disableVertexAttribArray(0); gl.disableVertexAttribArray(1)
   }
 

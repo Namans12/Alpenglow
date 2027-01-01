@@ -29,6 +29,11 @@ Lake Kawaguchi, shaped from the Fuji survey by `terrain.py villa <fuji.npz> <out
 `blender -b <out>/summer.blend --python blender/villa/fountain.py -- <out>/fountain.json` then finds where the fountain's water falls in the picture; `pack.py` adds that to `meta.json`. A material with a value
 node called `SPRING` is fountain water and one named `paving...` gets wet: the bake writes both as `marks`, which travel in the green and blue of `veg.webp`. Bake summer into a folder called `green`, to stay clear of the colour corrections below.
 `fountain` in `src/stage/scenes.ts` says how far below the eye the terrace lies; the page draws the water, stops it in hard frost and lets rain leave a shine on the stones.
+`kyoto.py` runs the files in `kyoto/` (`-- <assets> <out> <spring|summer|autumn|winter>`) and borrows the lane's builders and the villa's plaster. It needs no downloads of its own. The garden, the house and the ridge are invented.
+The house has its own frame, turned by `TURN` about `HO`; `eaves` in `src/stage/scenes.ts` repeats that turn and the distances to the edge of the roof, so that rain and snow stop there. Materials passed to `dry()` stand under the roof and get no snow.
+`kyoto/fountain.py` finds the bamboo spout and its basin. The carp are not in the bake: `src/stage/koi.ts` moves them over open water, in metres from the eye, so check their loops there if the shore (`SHORE` in `land_.py`) changes.
+The builder also writes `grade.json`, which `pack.py` reads: how much colour moss and dark lacquer keep, and that the lamps shine through half-clear paper screens.
+It bakes without `BAKE_LEAN` in about 5 to 6 GB. With `BAKE_PAUSE=1` the bake stops once, printing `PAUSED`, before the layers that change every material; start it again and it finishes with clean memory. Summer goes into a folder called `green` here too.
 `mugs` in `src/stage/scenes.ts` says where the coffee steams, `deck` how far below the eye the terrace lies, so rain can leave a shine on it.
 A bake folder named `winter` or `summer` gets the small colour corrections in `pack.py`. A material with a value node called `LAMP`
 shines only in the lamp layer (windows, street lamps, the paper lantern), and one named `sway_...` moves in the wind.

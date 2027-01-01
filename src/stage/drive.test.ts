@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
 import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth } from './drive'
-import { INDIA_LANE, ITALIAN_VILLA, LAKE_CABIN, NEW_YORK, lightWeights, pictureFor } from './scenes'
+import { INDIA_LANE, ITALIAN_VILLA, KYOTO_GARDEN, LAKE_CABIN, NEW_YORK, lightWeights, pictureFor } from './scenes'
 import { cloudLook, cropFor, jumped } from './StageRenderer'
 import { PRESETS } from '../ui/presets'
 import { clockLongitude, skyPositions } from '../core/ephemeris'
@@ -129,6 +129,19 @@ describe('computeStage', () => {
   it('runs the villa fountain in any weather but hard frost, and only there', () => {
     const flow = (temperatureC: number, scene = ITALIAN_VILLA) => computeStage(scene, at(12), 46, { ...clear, temperatureC }).flow
     expect(flow(20)).toBe(1); expect(flow(1)).toBe(1); expect(flow(-3)).toBeGreaterThan(0); expect(flow(-3)).toBeLessThan(1); expect(flow(-8)).toBe(0); expect(flow(20, LAKE_CABIN)).toBe(0)
+  })
+  it('takes the Kyoto garden through blossom, green, red leaves and bare branches, with leaves falling only from trees that let go of them', () => {
+    const p = (month: number, day: number, white = false) => pictureFor(KYOTO_GARDEN, white, new Date(2026, month - 1, day))
+    expect(p(4, 5).dir).toContain('spring'); expect(p(7, 1).dir).toContain('summer'); expect(p(11, 25).dir).toContain('autumn'); expect(p(12, 31).dir).toContain('winter'); expect(p(2, 1).dir).toContain('winter'); expect(p(11, 25, true).dir).toContain('winter')
+    expect(p(4, 5).drift).toBeDefined(); expect(p(11, 25).drift).toBeDefined(); expect(p(7, 1).drift).toBeUndefined(); expect(p(2, 1).drift).toBeUndefined()
+  })
+  it('sends the carp to the bottom in the cold, and keeps them out of every other water', () => {
+    const koi = (w: Partial<typeof clear>, scene = KYOTO_GARDEN) => computeStage(scene, at(12), 35, { ...clear, ...w }).koi
+    expect(koi({ temperatureC: 20 })).toBe(1); expect(koi({ temperatureC: 2 })).toBe(0); expect(koi({ temperatureC: 20, snowCover: 1 })).toBe(0); expect(koi({ temperatureC: 20 }, ITALIAN_VILLA)).toBe(0)
+  })
+  it('opens the eye to the shaded garden by day, but less when snow or fog lights it up, and not at all by night', () => {
+    const gain = (hour: number, w: Partial<typeof clear> = {}) => { const s = (scene: typeof KYOTO_GARDEN) => computeStage(scene, at(hour), 35, { ...clear, ...w }).exposure; return s(KYOTO_GARDEN) / s({ ...KYOTO_GARDEN, daylight: 1, eaves: undefined }) }
+    expect(gain(12)).toBeCloseTo(3); expect(gain(12, { snowCover: 1 })).toBeCloseTo(1.75); expect(gain(12, { fogDensity: 0.8 })).toBeCloseTo(1.75); expect(gain(0)).toBeCloseTo(1)
   })
   it('sets lemons out at the villa from spring, reddens its vine in autumn and shows bare woods in winter or under snow', () => {
     const dir = (month: number, day: number, white = false) => pictureFor(ITALIAN_VILLA, white, new Date(2026, month, day)).dir

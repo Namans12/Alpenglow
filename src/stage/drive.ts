@@ -60,6 +60,8 @@ export interface StageState {
   rooms: number
   /** How far a fountain runs, 0..1: hard frost stops it. */
   flow: number
+  /** Carp near the surface, 0..1: in cold water they lie still at the bottom. */
+  koi: number
   /** Open flames set out for the evening, 0..1. */
   flames: number
   clouds: { low: number; high: number; dark: number; base: number; shadow: number }
@@ -175,7 +177,9 @@ export function computeStage(scene: StageScene, date: Date, latitude: number, in
 
   // Eye-like adaptation: most of the way, so noon still feels brighter than dusk and dusk than midnight.
   const seen = luminance(key) * 0.42 + (luminance(skyFront) + luminance(skyBack)) * 0.55
-  const exposure = 1.02 * Math.pow(0.62 / Math.max(seen, 1e-4), 0.8) * mix(1, 0.92, dark) * mix(1, mix(0.5, 0.68, overcast), night) * (scene.city ? mix(1, scene.daylight ?? 1, smooth(5, 25, sunEl)) * mix(1, 0.68, night) : mix(scene.daylight ?? 1, 1, night)) * (1 - 0.3 * aurora * (1 - overcast)) * (1 + (0.2 * smooth(5, 30, sunEl) + 0.35 * overcast * (1 - 0.6 * dark) + 0.3 * rain) * (1 - night))
+  // Under the trees the eye opens wide, but not when snow or fog throws the light back at it.
+  const open = mix(scene.daylight ?? 1, 1.75, scene.eaves ? Math.max(unit(w.snowCover), smooth(0.15, 0.6, w.fogDensity ?? 0)) : 0)
+  const exposure = 1.02 * Math.pow(0.62 / Math.max(seen, 1e-4), 0.8) * mix(1, 0.92, dark) * mix(1, mix(0.5, 0.68, overcast), night) * (scene.city ? mix(1, open, smooth(5, 25, sunEl)) * mix(1, 0.68, night) : mix(open, 1, night)) * (1 - 0.3 * aurora * (1 - overcast)) * (1 + (0.2 * smooth(5, 30, sunEl) + 0.35 * overcast * (1 - 0.6 * dark) + 0.3 * rain) * (1 - night))
   const wind = unit(w.windSpeed), fog = unit(w.fogDensity) * (scene.deck ? 0.5 : 1)
   const dawn = Math.max(0, 1 - Math.abs(sunEl - 3) / 11) * unit(1 - wind * 2) * (solar.hourAngleDeg < 0 ? 1 : 0.45) * (1 - overcast * 0.5)
   // Lamps answer to how dark it is outside, whether the hour or the weather made it so. A clear noon is about 0.9, an overcast
@@ -195,7 +199,7 @@ export function computeStage(scene: StageScene, date: Date, latitude: number, in
     layers, key, skyFront, skyBack, skyScale: 1, night, nightSky: mul3(nightSky, 1 - 0.45 * aurora), exposure, // the eye settles on the aurora, and the sky behind it deepens
     // City light drowns all but the brighter stars.
     stars: (scene.city ? 0.3 : 1) * smooth(-7, -15, sunEl) * (1 - 0.35 * moonLight),
-    lamps, rooms: Math.min(lamps, awake(hour, scene.city)), flow: scene.fountain ? smooth(-5, -1.5, w.temperatureC ?? 15) : 0,
+    lamps, rooms: Math.min(lamps, awake(hour, scene.city)), flow: scene.fountain ? smooth(-5, -1.5, w.temperatureC ?? 15) : 0, koi: scene.eaves ? smooth(4, 9, w.temperatureC ?? 15) * (1 - unit(w.snowCover)) : 0,
     // Little oil lamps are put out at dusk, on evenings dry and still enough for them, and burn down before midnight.
     flames: hour > 12 ? smooth(0.55, 0.95, lamps) * (1 - smooth(22.5, 23.7, hour)) * (1 - smooth(0.01, 0.06, rain + snow)) * (1 - smooth(0.45, 0.7, unit(w.windSpeed))) : 0,
     clouds: { low: heaps, high, dark, base: mix(2300, 1050, unit(overcast * 0.6 + dark * 0.5)), shadow: smooth(0.12, 0.45, low) * (1 - smooth(0.7, 0.95, low)) * smooth(2, 12, sunEl) },

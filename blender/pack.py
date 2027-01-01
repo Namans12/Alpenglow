@@ -23,6 +23,8 @@ def grade(a, v):
         hi, lo = a.max(-1, keepdims=True), a.min(-1, keepdims=True); sat = (hi - lo) / np.maximum(hi, 1e-4); warm = np.clip((np.minimum(a[..., :1], a[..., 1:2]) - a[..., 2:]) / np.maximum(hi, 1e-4) * 1.6 - .5, 0, 1) * np.clip((.42 - hi) / .12, 0, 1)
         y = (a @ L)[..., None]; k = warm * np.clip(sat * 1.6 - .5, 0, 1) * .5; a = (y + (a - y) * (1 - k)) * (1 - .22 * k)
         r = np.clip(a[..., 0] - a[..., 1] * .92, 0, 1) * warm[..., 0]; a = np.stack([a[..., 0] - r * .5, a[..., 1], a[..., 2]], -1)
+    if os.path.exists(f'{src}/../grade.json'):  # how much of their colour moss-green and near-black paint keep: light layers are ratios, so a shine on dark lacquer would come out as bright red
+        g = json.load(open(f'{src}/../grade.json')); y = (a @ L)[..., None]; hi = a.max(-1, keepdims=True); green = np.clip((a[..., 1:2] - np.maximum(a[..., :1], a[..., 2:])) / np.maximum(hi, 1e-4) * 4, 0, 1); dark = np.clip((.07 - y) / .05, 0, 1) * (1 - green); a = y + (a - y) * (1 - green * (1 - g['green'])) * (1 - dark * (1 - g['dark']))
     return a
 meta = dict(sunScale=SUN, skyScale=SKY)
 def view(v):
@@ -45,7 +47,7 @@ def view(v):
         if n == 'pools': return 'water', x[..., :1] * (u[..., 2:] < .1), 92  # how low the stone lies; the page decides how much of it is under water
         if n == 'flames': ref = read(f'{src}/main/flames.exr')('Combined', 'RGB') @ L; return n, np.sqrt((x @ L)[..., None] / np.percentile(ref[ref > .002], 97)), q
         if n == 'windows':  # red: light, green: when this room lights up, blue: how warm its lamp is
-            ref = read(f'{src}/main/windows.exr')('Combined', 'RGB') @ L; w = read(f'{src}/{v}/winid.exr')('Combined', 'RGB'); num, den = w[..., :2] * w[..., 2:], w[..., 2:] ** 2 + 1e-9; least = .06 if os.path.exists(f'{src}/../city.npz') or os.path.exists(f'{src}/../../city.npz') else .9 if os.path.exists(f'{src}/../fountain.json') else .5; solid = w[..., 2:] > least;  # far city windows are smaller than a pixel
+            ref = read(f'{src}/main/windows.exr')('Combined', 'RGB') @ L; w = read(f'{src}/{v}/winid.exr')('Combined', 'RGB'); paper = os.path.exists(f'{src}/../grade.json'); num, den = w[..., :2] * w[..., 2:], w[..., 2:] ** 2 + 1e-9; least = .06 if os.path.exists(f'{src}/../city.npz') or os.path.exists(f'{src}/../../city.npz') else .3 if paper else .9 if os.path.exists(f'{src}/../fountain.json') else .5; solid = w[..., 2:] > least;  # far city windows are smaller than a pixel
             fill = np.zeros_like(num); got = np.zeros(num.shape[:2] + (1,), 'f4')
             for s in (1, 3, 9, 27, 81, 243):  # spill on the frame and sill belongs to the nearest room
                 def soft(a, r=s):

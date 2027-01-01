@@ -207,8 +207,13 @@ vec3 skyAt(vec2 uv, bool sharp){
   return c * cl.a + cl.rgb + uFlash * vec3(.55, .62, .8) * (.25 + 1.2 * (1. - cl.a)) * exp(-3. * abs(uv.x - uBolt.x));
 }
 // Lake surface slope at world point p; detail finer than the pixel footprint fades to roughness.
+#ifdef POND
+const float POOL = 2.2, LOW = .34, EDGE = .30, SHINE = .55; // sheltered by trees and house: small, low waves
+#else
+const float POOL = 1., LOW = 1., EDGE = .09, SHINE = 1.;
+#endif
 vec2 slope(vec2 p, float foot, out float rough){
-  vec2 s = vec2(0.); float amp = mix(.012, .085, uWind) * (1. - .88 * uPuddles.x); rough = 0.; vec2 w = vec2(uWindDir * .8, -.6); float t = uTime, gust = .55 + .9 * texture(uNoise, vec3(p / 260. - w * t * .004, .5)).b; amp *= gust;
+  p *= POOL; foot *= POOL; vec2 s = vec2(0.); float amp = mix(.012, .085, uWind) * (1. - .88 * uPuddles.x) * LOW; rough = 0.; vec2 w = vec2(uWindDir * .8, -.6); float t = uTime, gust = .55 + .9 * texture(uNoise, vec3(p / 260. - w * t * .004, .5)).b; amp *= gust;
   for (int i = 0; i < 5; i++) { float L = i == 0 ? 9. : i == 1 ? 4.1 : i == 2 ? 1.9 : i == 3 ? .85 : .37; float k = smoothstep(.55, .12, foot / L); vec2 q = p / (L * 4.) - w * t * (.035 + .02 * float(i)) / sqrt(L); float z = t * .018 / sqrt(L) + float(i) * .19;
     vec2 g = vec2(texture(uNoise, vec3(q, z)).b, texture(uNoise, vec3(q + .43, z + .3)).b) - .5; s += g * amp * k * (1.3 - float(i) * .12); rough += amp * amp * (1. - k) * .035; }
   if (uRain > .02 && foot < .12) { float fine = smoothstep(.022, .010, foot); vec2 g = p * (2.3 + 3. * uPuddles.x), id = floor(g); for (int i = 0; i < 2; i++) { vec2 j = id + float(i) * vec2(.0, 1.); vec2 h = hash2(j + floor(t * 1.4 + hash(j) * 9.) * 3.1); float a = fract(t * 1.4 + hash(j) * 9.); vec2 e = g - j - h; float r = length(e); s += normalize(e + 1e-4) * sin((r - a * .8) * 34.) * exp(-abs(r - a * .8) * 11.) * (1. - a) * .16 * mix(1., fine, uPuddles.x) * step(hash(j + .5), uRain * 1.3); } }
@@ -246,6 +251,29 @@ vec3 mirrored(vec2 at, vec2 s, float eye, float spread, float j, float rays){
   }
   return sum / rays;
 }
+#ifdef POND
+uniform vec4 uKoi[7], uEaves; uniform float uKoiUp; // each fish: place, heading, effort. The roof we stand under: turn of the house (cos, sin), metres to the drip line beside us, and to the end of the eaves ahead
+// How open to the sky the air is between us and what we see: nothing falls this side of the eaves.
+float shelter(vec3 d, float dist){
+  float side = d.x * uEaves.x - d.z * uEaves.y, along = d.x * uEaves.y + d.z * uEaves.x, t = min(side < 0. ? uEaves.z / -side : 1e9, along > 0. ? uEaves.w / along : 1e9); return smoothstep(0., 4., dist - t);
+}
+// Carp just under the surface, seen from above: colour and cover.
+vec4 carp(vec2 p, float foot){
+  vec4 c = vec4(0.);
+  for (int i = 0; i < 7; i++) {
+    vec4 k = uKoi[i]; vec2 d = p - k.xy; if (dot(d, d) > .3) continue;
+    float f = float(i), size = .29 + .09 * hash(vec2(f, 3.)), co = cos(k.z), si = sin(k.z), l = (d.x * co + d.y * si) / size, tall = .26 * size * sqrt(max(1. - l * l * .92, .04)), side_ = clamp(d.y / tall, -1., 1.); // l runs from the tail, -1, to the nose, 1
+    d.y -= side_ * tall; float w = (d.y * co - d.x * si) / size; // seen this low, the height of its back counts as much as its width: the far side of the shape is its back, the near side its flank
+    w += sin(uTime * (2.2 + 2.6 * k.w) + l * 2.4 + f * 2.) * .10 * (.25 + .75 * k.w) * pow(clamp((1. - l) * .5, 0., 1.3), 1.6);
+    float e = foot / size + .03, body = .27 * sqrt(max((1. - l) * (l + 1.12), 0.)) * (.70 + .28 * l) * step(-1.12, l), tail = (.03 + .34 * clamp((-.86 - l) / .55, 0., 1.)) * step(-1.42, l) * step(l, -.86), fin = max(0., 1. - length(vec2((l - .28 + abs(w) * .5) / .15, (abs(w) - .28) / .17)));
+    float a = max(smoothstep(e, -e, abs(w) - body) * step(l, 1.), max(smoothstep(e, -e, abs(w) - tail) * step(.001, tail) * .75, smoothstep(0., .5, fin) * .55)); if (a < .01) continue;
+    float n = texture(uNoise, vec3(l * .24 + f * .37, w * .20 + f * .13, .3)).b, kind = mod(f, 7.); vec3 white = vec3(.72, .68, .60), red = vec3(.74, .14, .018), gold = vec3(.72, .36, .035), ink = vec3(.030, .030, .034);
+    vec3 col = kind < 3. ? mix(white, red, smoothstep(.47, .52, n)) : kind < 4. ? gold : kind < 5. ? mix(mix(white, red, smoothstep(.50, .55, n)), ink, smoothstep(.60, .64, texture(uNoise, vec3(l * .5 + 3., w * .4, .7)).b)) : kind < 6. ? red * vec3(1., 1.5, 1.4) : mix(ink, white, smoothstep(.55, .60, n)); 
+    col *= mix(.50, 1.12, smoothstep(-1., .5, side_)) * (1. - .3 * abs(w) / max(body, .05) * step(.02, body)); c = mix(c, vec4(col, 1.), a);
+  }
+  return c;
+}
+#endif
 vec2 ringFrom(vec2 p, vec2 c, float t){ vec2 e = p - c; float r = length(e); return e / max(r, .01) * sin(r * 20. - t * 8.) * exp(-r * 4.); }
 #endif
 ${TONE}
@@ -278,17 +306,21 @@ void main(){
   vec3 marks = texture(uVeg, uv).rgb; marks.gb *= 1. - smoothstep(.10, .25, marks.r); // leaves in front; and compression leaks a little from one mask into the next
   if (uGarden.y > .01 && marks.b > .12 && uv.y > uView.z) { // rain on the flagstones: the low ones hold water, the others a dull shine
     float tilt = (uv.y - uView.z) * 2. * uView.x / uView.y, z = uGarden.x / tilt; vec2 p = vec2(ray.x, 1.) * z; float low = clamp((marks.b - .25) / .75, 0., 1.), lie = texture(uNoise, vec3(p * .11, .2)).b * .6 + texture(uNoise, vec3(p * .43, .6)).b * .4;
-    float pool = smoothstep(.0, .09, low * .55 + lie * .62 - mix(.80, .58, uGarden.y)), rough; vec2 s = slope(p, z * uTexel.y * 1.2, rough) * .3 * mix(.4, 1., pool);
+    float pool = smoothstep(.0, EDGE, low * .55 + lie * .62 - mix(.80, .58, uGarden.y)), rough; vec2 s = slope(p, z * uTexel.y * 1.2, rough) * .3 * mix(.4, 1., pool);
     vec3 rc = mirrored(uv, s, uGarden.x, mix(.05, .009, pool), hash(gl_FragCoord.xy) - .5, 14.); float fr = .02 + .98 * pow(1. - clamp(-dir.y, 0., 1.), 5.);
-    land = mix(land * mix(1., .7, pool * uGarden.y), rc, clamp(fr * mix(.55, 1.6, pool) + .05 * pool, 0., .8) * uGarden.y * smoothstep(.12, .24, marks.b));
+    land = mix(land * mix(1., .7, pool * uGarden.y), rc, clamp(fr * mix(.55, 1.6, pool) + .05 * pool, 0., .8) * SHINE * uGarden.y * smoothstep(.12, .24, marks.b));
   }
   if (marks.g > .25) { // the fountain's basins
     vec4 b = abs(uv.y - uBasin0.y) < abs(uv.y - uBasin1.y) ? uBasin0 : uBasin1; if (abs(uv.y - uBasin2.y) < abs(uv.y - b.y)) b = uBasin2;
     float k = 2. * uView.x / uView.y, z = b.w / max((uv.y - uView.z) * k, .001), z0 = b.w / ((b.y - uView.z) * k); vec2 p = vec2(ray.x * z, z) - vec2((b.x - .5) * 2. * uView.x * z0, z0); float r = length(p), run = uGarden.z, small = b.z < 1. ? 1. : 0., N = small > .5 ? 9. : 15., foam = 0.;
     vec2 w1 = p * vec2(.34, .13), w2 = p * vec2(.95, .30); // long across, short in depth: a pixel covers 6 cm of water that way, and finer waves would only flicker
     vec2 s = (vec2(texture(uNoise, vec3(w1 - t * .03, t * .07)).b, texture(uNoise, vec3(w1 + .43, t * .07 + .3)).b) - .5) * .22 + (vec2(texture(uNoise, vec3(w2 + t * .05, t * .17)).b, texture(uNoise, vec3(w2 + .43, t * .17 + .3)).b) - .5) * .12;
+#ifdef POND
+    s += ringFrom(p * 5., vec2(0.), t) * .16; foam = exp(-dot(p, p) * 2600.); // one thin stream into a small stone basin
+#else
     float a0 = floor((atan(p.y, p.x) - .2) / 6.28319 * N), ring = b.z * .69; // where the falling threads land
     for (int i = -1; i <= 2; i++) { float q = (a0 + float(i)) / N * 6.28319 + (small > .5 ? .2 : .1) + .105; vec2 c = vec2(cos(q), sin(q)) * ring; s += ringFrom(p, c, t + q * 3.) * .13; float e = length((p - c) * vec2(1., .8)); foam += exp(-e * e * 230.) * (.55 + .9 * texture(uNoise, vec3(p * 5., t * .9)).b); }
+#endif
     s *= run; vec2 rp = p * 6.; vec2 id = floor(rp), h = hash2(id + floor(t * 1.7 + hash(id) * 9.) * 3.1); float ra = fract(t * 1.7 + hash(id) * 9.); vec2 re = rp - id - h; s += normalize(re + 1e-4) * exp(-abs(length(re) - ra * .5) * 14.) * (1. - ra) * .22 * step(hash(id + .5), uGarden.w * 1.3);
     float tilt = normalize(vec3(ray.x, -(uv.y - uView.z) * k, 1.)).y, fr = .02 + .98 * pow(1. - clamp(-tilt + s.y * .5, 0., 1.), 5.); vec3 rc = mirrored(uv, s * .8, b.w, .045, hash(gl_FragCoord.xy) - .5, 12.), lit = (texture(uAmbientT, uv).rgb + texture(uDirect, uv).rgb) * mix(1., .03, uSnowLies); // the light layers have snow lying here, water is far darker
     vec3 body = lit * vec3(.75, .95, .85) * (.85 + .5 * s.x); vec3 hv = normalize(uKeyDir - dir); vec2 hs = -hv.xz / max(hv.y, .1); float spark = exp(-dot(hs + s * 2.6, hs + s * 2.6) * 60.);
@@ -310,6 +342,9 @@ void main(){
       float fr = .02 + .98 * pow(1. - clamp(-dir.y, 0., 1.), 5.); land = mix(land * mix(1., .72, pool * uDeck.y), rc * mix(1., .15, box), clamp(fr * mix(.35, 1.45, pool), 0., .8) * uDeck.y * in_);
     }
   }
+#endif
+#ifdef POND
+  if (uGarden.y > .01) land *= 1. - .30 * uGarden.y * shelter(dir, dist) * (1. - marks.b) * smoothstep(60., 30., dist); // earth, moss and bark darken as they soak
 #endif
   vec3 sky = vec3(0.); if (A < .995 && water < .995) sky = skyAt(uv, true);
   vec3 horizonC = clearSky(normalize(vec3(ray.x, .035, 1.))); float veil = 1. - (1. - uRain * .9) * (1. - uSnow * .95); 
@@ -353,6 +388,9 @@ void main(){
     vec2 r = vec2(uv.x + s.x * .55, 2. * uView.z - uv.y - (s.y * .85) - rough * 2. - lean * .55); 
     // The mirror was baked for the lower level. From a raised one everything stands lower in it, from a sunken one higher, the nearer the more; two steps find how near.
     if (raised != 0.) { float D = wt + 1., up = r.y; for (int i = 0; i < 3; i++) { r.y = max(up - 2. * raised / D * uView.y / (2. * uView.x), .002); D = clamp(2. * pow(15000., texture(uMDepth, clamp(r, .002, .998)).r), wt, 400.); } r.y = max(up - 2. * raised / D * uView.y / (2. * uView.x), .002); }
+#ifdef POND
+    float gap = 0.; // how much of what the water mirrors here is open sky: trees this close hide the sun from the pond
+#endif
     vec3 rc = vec3(0.); float spread = .004 + sqrt(rough) * .35 + length(s) * .06, j = hash(gl_FragCoord.xy) - .5;
     for (int i = 0; i < 4; i++) { vec2 q = r - vec2(s.x * .05 * j, (float(i) - 1.5 + j) * spread * .5); 
 #ifdef GARDEN
@@ -362,14 +400,28 @@ void main(){
       // What the water mirrors sits behind its own stretch of air, whatever the lakebed under this pixel is doing.
       float dR = min(2. * pow(15000., md.r), 24000.), hR = max(dR * (uView.z - q.y) * 2. * uView.x / uView.y, .5), fR = uFog * uFog * .02 + uFog * 1.4e-3 + uRain * 3.5e-5;
       vec3 eR = exp(-dR * (uAir + hz)); float rk = exp(-uMist * 3.6e-4 * dR * (1. - exp(-hR / 60.)) / (hR / 60.) * smoothstep(60., 900., dR) * .9 - dR * fR);
-      vec3 rs = mix(skyAt(q, i == 1), uFogColor, 1. - exp(-uFog * uFog * 9. - veil * 2.6)); rc += mix(rs, mix(airC, rl * eR * .93 + airC * (1. - eR), rk), ma); } rc *= .25;
+      vec3 rs = mix(skyAt(q, i == 1), uFogColor, 1. - exp(-uFog * uFog * 9. - veil * 2.6)); rc += mix(rs, mix(airC, rl * eR * .93 + airC * (1. - eR), rk), ma);
+#ifdef POND
+      gap += .25 - .25 * ma;
+#endif
+    } rc *= .25;
     // Glitter path from the sun or moon.
-    vec3 hv = normalize(uKeyDir - wd); vec2 hs = -hv.xz / hv.y; float m2 = rough * 2.2 + .0011 + uWind * .004; vec2 e = hs + s * .9; float sp = exp(-dot(e, e) / (2. * m2)) / m2 * .013; vec2 gp = wp * vec2(.3, .075) / max(foot * 2.4, .05); float gl = smoothstep(.5, .64, texture(uNoise, vec3(gp - t * vec2(.05, .03), t * .22)).b * .6 + texture(uNoise, vec3(gp * 2.3 + .37 + t * vec2(.04, .07), t * .31)).b * .4); rc += uKey * sp * (.45 + 1.3 * gl) * vPath * (1. - exp(-uKeyLum * 40.));
+    vec3 hv = normalize(uKeyDir - wd); vec2 hs = -hv.xz / hv.y; float m2 = rough * 2.2 + .0011 + uWind * .004; vec2 e = hs + s * .9; float sp = exp(-dot(e, e) / (2. * m2)) / m2 * .013; 
+#ifdef POND
+    vec2 gp = wp * vec2(1.3, .42) + .9 * (vec2(texture(uNoise, vec3(wp * .21, .2)).b, texture(uNoise, vec3(wp * .17 + .4, .7)).b) - .5) + s * 9.; sp *= gap * gap; // so near, the pattern must not repeat
+#else
+    vec2 gp = wp * vec2(.3, .075) / max(foot * 2.4, .05);
+#endif
+    float gl = smoothstep(.5, .64, texture(uNoise, vec3(gp - t * vec2(.05, .03), t * .22)).b * .6 + texture(uNoise, vec3(gp * 2.3 + .37 + t * vec2(.04, .07), t * .31)).b * .4); rc += uKey * sp * (.45 + 1.3 * gl) * vPath * (1. - exp(-uKeyLum * 40.));
     float depth = dist > wt ? min(dist - wt, 60.) * .9 : 0.; if (A < .5 || uDeck.x > 0.) depth = 60.; /* a city river is too deep and murky to show its bed */ vec3 bed = texture(uDirect, uv).rgb * sh + texture(uAmbientT, uv).rgb; vec3 tr = exp(-depth * vec3(.62, .26, .21)); vec3 body = (uFogColor * .5 + uKey * .12) * vec3(.012, .052, .058); 
 #ifdef RIVER
     body = (uFogColor * .8 + uKey * .1) * vec3(.040, .085, .105);
 #endif
-    vec3 wc = mix(bed * tr * .8 + body * (1. - tr), rc, clamp(fr, 0., 1.));
+    vec3 under = bed * tr * .8 + body * (1. - tr);
+#ifdef POND
+    vec4 fish = uKoiUp > .01 ? carp(wp + s * .10, foot) : vec4(0.); under = mix(under, fish.rgb * exp(-vec3(.62, .26, .21) * .45) * (uFogColor * .42 + uKey * .10 * sh + texture(uGlow, uv).rgb * uGlowAmt * .5), fish.a * uKoiUp * .92);
+#endif
+    vec3 wc = mix(under, rc, clamp(fr, 0., 1.));
     float wk = exp(-(uFog * uFog * .02 + uFog * 1.4e-3) * wt - uMist * 3.6e-4 * min(wt, 3000.) * smoothstep(60., 900., wt)); wc = mix(uDeck.x > 0. ? airC : uFogColor, wc, wk);
 #ifdef RIVER
     wc = mix(airC, wc, exp(-min(wt, 24000.) * (uAir + hz)));
@@ -389,7 +441,12 @@ void main(){
   c *= uExposure;
   // Precipitation, lit by whatever light there is.
   vec3 pl = (uFogColor * .8 + uKey * .08) * uExposure * (1. + 1.6 * uNight * step(.01, uDeck.x)); vec2 pv = sc * vec2(uRes.x / uRes.y, 1.);
-  if (uRain > .01) {
+#ifdef POND
+  float open_ = shelter(dir, dist);
+#else
+  const float open_ = 1.;
+#endif
+  if (uRain > .01 && open_ > .01) {
     float a = 0.;
     for (int i = 0; i < 5; i++) {
       float z = float(i), k = 7. + z * 8.; vec2 q = pv; q.x += q.y * uWindDir * -(.03 + uWind * .26) * (1. + .12 * sin(z * 4.)); q *= vec2(k * 4.2, k * .2); q.y -= t * (3.1 + z * .3);
@@ -397,9 +454,9 @@ void main(){
       float px = k * 4.2 / uRes.y, wd = max(.045, px * .8); // never thinner than a pixel, so it cannot flicker
       a += smoothstep(wd, 0., abs(f.x - .5)) * smoothstep(0., len * .8, f.y) * smoothstep(len, len * .85, f.y) * step(hash(vec2(col * 1.7, floor(q.y)) + z), uRain * .5 + .06) * (.24 - z * .028) * (.045 / wd * .5 + .5);
     }
-    c += pl * a * (.4 + .5 * uRain);
+    c += pl * a * (.4 + .5 * uRain) * open_;
   }
-  if (uSnow > .01) { float a = 0.; for (int i = 0; i < 6; i++) { float z = float(i), s2 = 5. + z * 5.5; vec2 q = pv * s2; q.y -= t * (.75 + .12 * z); q.x -= uWindDir * t * (.2 + uWind * 2.6) + sin(t * .7 + q.y * .8 + z) * .22; vec2 id = floor(q), h = hash2(id + z * 57.), f = fract(q) - .5 - (h - .5) * .6; float r = .045 + .05 * h.x; a += smoothstep(r, r * .25, length(f)) * step(hash(id + z * 11.), .2 + uSnow * .75) * (.85 - z * .1); } c = mix(c, pl * 1.35, clamp(a, 0., .92)); }
+  if (uSnow > .01) { float a = 0.; for (int i = 0; i < 6; i++) { float z = float(i), s2 = 5. + z * 5.5; vec2 q = pv * s2; q.y -= t * (.75 + .12 * z); q.x -= uWindDir * t * (.2 + uWind * 2.6) + sin(t * .7 + q.y * .8 + z) * .22; vec2 id = floor(q), h = hash2(id + z * 57.), f = fract(q) - .5 - (h - .5) * .6; float r = .045 + .05 * h.x; a += smoothstep(r, r * .25, length(f)) * step(hash(id + z * 11.), .2 + uSnow * .75) * (.85 - z * .1); } c = mix(c, pl * 1.35, clamp(a, 0., .92) * open_); }
   c = tone(c); vec2 v = sc - .5; c *= 1. - dot(v, v) * .34; c += (hash(gl_FragCoord.xy + fract(t) * 61.) - .5) / 255. * 1.4; o = vec4(c, 1.);
 }`
 
@@ -407,6 +464,9 @@ void main(){
 export const COMPOSE_RIVER = COMPOSE.replace('#version 300 es\n', '#version 300 es\n#define RIVER\n')
 /** A garden above a lake: a running fountain, and paving that shines in the rain. */
 export const COMPOSE_GARDEN = COMPOSE.replace('#version 300 es\n', '#version 300 es\n#define GARDEN\n')
+/** A small garden pond seen from under the eaves of a house: still water, carp, and no rain this side of the roof. */
+export const COMPOSE_POND = COMPOSE_GARDEN.replace('#define GARDEN\n', '#define GARDEN\n#define POND\n')
+
 export const COMPOSE_WET = COMPOSE_RIVER.replace('#define RIVER\n', '#define RIVER\n#define WET_DECK\n')
 
 /** An oil flame: a small bright leaf of light with a dark foot, in a wide soft glow. */
@@ -457,10 +517,11 @@ void main(){
 /** Petals or leaves on the air: small turning shapes, lit like everything else in the picture. */
 export const PETAL_VERT = `#version 300 es
 layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform float uPx; out vec4 v; void main(){ gl_Position = vec4(a.xy, 0., 1.); gl_PointSize = a.z * uPx; v = vec4(a.w, b.xyz); }`
-export const PETAL_FRAG = HEAD + `in vec4 v; uniform vec3 uColor, uAmb, uSunlit; uniform float uExposure; out vec4 o;` + TONE + `
+export const PETAL_FRAG = HEAD + `in vec4 v; uniform vec3 uColor, uAmb, uSunlit; uniform float uExposure, uLobes; out vec4 o;` + TONE + `
 void main(){
   vec2 p = (gl_PointCoord - .5) * 2.; float c = cos(v.y), s = sin(v.y); p = mat2(c, -s, s, c) * p; p.x /= max(abs(v.z), .16); // turned towards or away from us
   float r = length(vec2(p.x * 1.35, p.y)), notch = .16 * smoothstep(.35, 0., abs(p.x)) * step(0., p.y);
+  if (uLobes > .5) { r = length(p) / (.36 + .72 * pow(abs(cos(atan(p.x, p.y) * 2.5)), 1.6)); notch = 0.; } // a maple leaf: five points
   float edge = 1. - smoothstep(.62 - v.w, .8 + v.w, r + notch); vec3 lit = uColor * (uAmb + uSunlit * (.25 + .75 * abs(v.z)));
   o = vec4(tone(lit * uExposure), edge * v.x);
 }`

@@ -5,7 +5,7 @@ out, view, spp = (sys.argv[sys.argv.index('--') + 1:] + ['72'])[:3]; spp = int(s
 S = bpy.context.scene; R = S.render; R.engine = 'CYCLES'; p = bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type = 'OPTIX'; p.get_devices()
 for d in p.devices: d.use = d.type == 'OPTIX'
 c = S.cycles; c.device = 'GPU'; c.use_denoising = True; c.denoiser = 'OPTIX'; c.max_bounces = 4; c.diffuse_bounces = 3; c.transparent_max_bounces = 14; c.sample_clamp_indirect = 6; c.adaptive_threshold = .02
-R.film_transparent = True; LEAN = 'BAKE_LEAN' in os.environ; R.use_persistent_data = not LEAN; S.view_settings.view_transform = 'Raw'; VL = S.view_layers[0]
+R.film_transparent = True; LEAN = 'BAKE_LEAN' in os.environ; FRESH = not os.path.exists(f'{out}/sun_80_90.exr'); R.use_persistent_data = not LEAN; S.view_settings.view_transform = 'Raw'; VL = S.view_layers[0]
 R.image_settings.file_format = 'OPEN_EXR_MULTILAYER'; R.image_settings.color_depth = '16'; R.image_settings.exr_codec = 'DWAA'
 mirror = view == 'mirror'; R.resolution_percentage = 50 if mirror else 100
 if mirror:
@@ -75,13 +75,14 @@ def principled(kinds=('BSDF_PRINCIPLED',)):  # every surface shader, including t
             if tt in seen: continue
             seen.add(tt)
             for b in [n for n in tt.nodes if n.type in kinds]: yield m, tt, b
+if 'BAKE_PAUSE' in os.environ and not os.path.exists(f'{out}/guide.exr') and FRESH: print('PAUSED', flush=True); os._exit(0)  # from here on the layers change every material, which needs a clean start when memory is short
 # winter: snow settles on upward faces, never on the lakebed; meadow plants frost over evenly
 if 'nosnow' not in S and not os.path.exists(f'{out}/snow.exr'):
     for m, tt, b in principled(('BSDF_PRINCIPLED', 'BSDF_TRANSLUCENT')):
-        plant = any(k in m.name for k in ('grass_', 'dandelion', 'celandine', 'shrub', 'fern'))
-        if b.type == 'BSDF_TRANSLUCENT' and not plant: continue
+        plant = any(k in m.name for k in ('grass_', 'dandelion', 'celandine', 'shrub', 'fern', 'mosstuft'))
+        if b.type == 'BSDF_TRANSLUCENT' and not plant or m.get('dry'): continue  # 'dry': it stands under a roof
         mx = tt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs[7].default_value = (.82, .85, .9, 1); i = b.inputs['Base Color' if b.type == 'BSDF_PRINCIPLED' else 'Color']
-        if plant: mx.inputs[0].default_value = .86
+        if plant: mx.inputs[0].default_value = .86 if m.name != 'mosstuft' else .97  # snow lies over moss, not on it
         else:
             g = tt.nodes.new('ShaderNodeNewGeometry'); x = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Normal'], x.inputs[0]); n = tt.nodes.new('ShaderNodeTexNoise'); n.inputs['Scale'].default_value = .02 if m.name == 'mountain' else 3.; n.inputs['Detail'].default_value = 8; tt.links.new(g.outputs['Position'], n.inputs['Vector'])
             q = tt.nodes.new('ShaderNodeMath'); q.operation = 'MULTIPLY_ADD'; q.inputs[1].default_value = .5; tt.links.new(n.outputs[0], q.inputs[0]); tt.links.new(x.outputs[2], q.inputs[2]); r = tt.nodes.new('ShaderNodeMapRange'); r.interpolation_type = 'SMOOTHSTEP'
