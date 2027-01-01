@@ -124,7 +124,7 @@ def show(pick):
         s = pick(m, tt); b.inputs['Emission Color'].default_value = (0, 0, 0, 1)
         if s: tt.links.new(s, b.inputs['Emission Color'])
 if any(m.use_nodes and 'WINID' in m.node_tree.nodes for m in bpy.data.materials): show(lambda m, tt: tt.nodes['WINID'].outputs[0] if 'WINID' in tt.nodes else None); go('winid', 40)
-if not mirror and any(m.use_nodes and 'SPRING' in m.node_tree.nodes for m in bpy.data.materials):  # green: water in a fountain; blue: paving that rain leaves wet, more where the stone lies low
+if not mirror and ('wetdeck' in S or any(m.use_nodes and 'SPRING' in m.node_tree.nodes for m in bpy.data.materials)):  # green: water in a fountain; blue: paving that rain leaves wet, more where the stone lies low
     def marks(m, tt):
         h = tt.nodes.new('ShaderNodeCombineColor')
         for i in (0, 1, 2): h.inputs[i].default_value = 0.

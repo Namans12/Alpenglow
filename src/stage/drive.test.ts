@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
 import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth } from './drive'
-import { INDIA_LANE, ITALIAN_VILLA, KYOTO_GARDEN, LAKE_CABIN, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
+import { INDIA_LANE, ITALIAN_VILLA, KERALA_BACKWATERS, KYOTO_GARDEN, LAKE_CABIN, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
+import { suitWeather } from './climate'
 import { cloudLook, cropFor, jumped } from './StageRenderer'
 import { PRESETS } from '../ui/presets'
 import { clockLongitude, skyPositions } from '../core/ephemeris'
@@ -146,6 +147,12 @@ describe('computeStage', () => {
     const p = (month: number, day: number, white = false) => pictureFor(MAPLE_STREET, white, new Date(2026, month - 1, day))
     expect(p(5, 10).dir).toContain('spring'); expect(p(7, 1).dir).toContain('summer'); expect(p(10, 10).dir).toContain('autumn'); expect(p(1, 15).dir).toContain('winter'); expect(p(10, 10, true).dir).toContain('winter')
     expect(p(10, 10).drift?.[4]).toBe(1); expect(p(7, 1).drift).toBeUndefined(); expect(p(1, 15).drift).toBeUndefined()
+  })
+  it('wets the deck of the boat in a monsoon shower, never lets snow lie on the palms, and cools the tea only in the rain', () => {
+    const s = (w: Partial<typeof clear>) => computeStage(KERALA_BACKWATERS, at(12, 6), 9.5, suitWeather(KERALA_BACKWATERS, { ...clear, temperatureC: 27, ...w }, undefined, at(12, 6)))
+    expect(s({}).wet).toBe(0); expect(s({}).steam).toBeGreaterThan(0.3)
+    const shower = s({ rainIntensity: 0.7, precipKind: 'rain', cloudDensity: 1 }); expect(shower.wet).toBe(1); expect(shower.steam).toBe(0)
+    const snow = s({ snowIntensity: 0.6, precipKind: 'snow', snowCover: 1, cloudDensity: 1 }); expect(snow.snowCover).toBe(0); expect(snow.snow).toBe(0); expect(snow.rain).toBeGreaterThan(0)
   })
   it('sends the carp to the bottom in the cold, and keeps them out of every other water', () => {
     const koi = (w: Partial<typeof clear>, scene = KYOTO_GARDEN) => computeStage(scene, at(12), 35, { ...clear, ...w }).koi

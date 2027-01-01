@@ -60,6 +60,8 @@ export interface StageScene {
   city?: boolean
   /** Standing on a paved deck: how far below the eye it lies, metres. Rain leaves a shine on it. */
   deck?: number
+  /** Sitting in the bow of a boat on a silty canal: how far below the eye its deck lies, metres. Rain leaves a shine on the planks. */
+  boat?: number
   /** Has a running fountain (its water is in meta.json) on a paved terrace this far below the eye, metres. */
   fountain?: number
   /** We stand under the roof of a house beside a pond: how far the house turns from the view, radians, metres to the drip line beside us and to the end of the eaves ahead. */
@@ -150,7 +152,12 @@ export const MAPLE_STREET: StageScene = {
   horizon: 0.58, eyeHeight: 1.62, focusX: 0.8, chimney: null, air: 1, shore: undefined, puddles: true, terrace: 0.16, rooms: true, daylight: 1.7, streetlit: 0.2,
   home: { name: 'Woodstock, Vermont', latitude: 43.624, longitude: -72.519, zone: 'America/New_York', months: [-8, 20] }, ground: 'follow', fireflies: true,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET]
+export const KERALA_BACKWATERS: StageScene = {
+  ...LAKE_CABIN, id: 'kerala-backwaters', label: 'Kerala backwaters', dir: '/stage/kerala-backwaters',
+  horizon: 0.57, eyeHeight: 2.3, focusX: 0.42, chimney: null, air: 1.1, shore: undefined, rooms: true, daylight: 1.3, boat: 1.25, mugs: [[0.1562, 0.8176], [0, 0]],
+  home: { name: 'Alappuzha, Kerala', latitude: 9.498, longitude: 76.339, zone: 'Asia/Kolkata', months: [26, 29] }, ground: 'never', fireflies: false,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */

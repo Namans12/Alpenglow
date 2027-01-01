@@ -209,6 +209,8 @@ vec3 skyAt(vec2 uv, bool sharp){
 // Lake surface slope at world point p; detail finer than the pixel footprint fades to roughness.
 #ifdef POND
 const float POOL = 2.2, LOW = .34, EDGE = .30, SHINE = .55; // sheltered by trees and house: small, low waves
+#elif defined(CANAL)
+const float POOL = 1., LOW = 1., EDGE = .26, SHINE = .8; // a wide canal, and planks that soak at the edge of each puddle
 #else
 const float POOL = 1., LOW = 1., EDGE = .09, SHINE = 1.;
 #endif
@@ -238,7 +240,12 @@ float plume(vec2 uv, vec2 at){ // uChimney.w is its size next to a chimney's
   return exp(-x * x * 1.3) * smoothstep(.36 + h * .5, .66 + h * .35, n + .1 * exp(-h * 30.)) * exp(-h * 7.) * smoothstep(.34, .2, h) * smoothstep(-.004, .004, h) * .62 * uSmoke;
 }
 float fogNoise(vec3 p){ return texture(uNoise, p).b; }
-#ifdef GARDEN
+#if defined(GARDEN) || defined(CANAL)
+#ifdef CANAL
+#define DULL .034 // standing water on old planks
+#else
+#define DULL .009
+#endif
 uniform float uSnowLies; uniform vec4 uGarden, uBasin0, uBasin1, uBasin2; // height of the eye above the terrace, how wet it is, how far the fountain runs (0 is ice), how much the rain drums; each basin: middle in the picture, radius, height of the eye above its water
 // What a level surface \`eye\` metres below us mirrors. The picture shows the same things from above, so each stands lower in the mirror, the nearer the more: a few steps find how near.
 vec3 mirrored(vec2 at, vec2 s, float eye, float spread, float j, float rays){
@@ -286,7 +293,11 @@ void main(){
   vec2 sc = gl_FragCoord.xy / uRes; sc.y = 1. - sc.y; vec2 uv = uCrop.xy + sc * uCrop.zw;
   float t = uTime, veg = texture(uVeg, uv).r;
   if (veg > .05) { // wind: slow gust fronts bend whole trees, quick flutter moves the needles
-    float D = 2. * pow(15000., texture(uDepth, uv).r), near = smoothstep(260., 20., D); vec2 w = uv * vec2(1.78, 1.);
+    float D = 2. * pow(15000., texture(uDepth, uv).r), near = smoothstep(260., 20., D); 
+#ifdef CANAL
+    near *= 2.4; // long fronds on tall stems swing much further than twigs
+#endif
+    vec2 w = uv * vec2(1.78, 1.);
     float gust = texture(uNoise, vec3(w * .7 - vec2(uWindDir * t * .035, 0.), t * .008)).b, fl = sin(t * 3.1 + w.x * 90. + w.y * 47.) * .5 + sin(t * 5.3 + w.y * 130.) * .5;
     vec2 off = vec2(uWindDir * (gust - .42) * 5.5 + fl * .7, fl * .45) * near * (.12 + uWind * 1.15) * uTexel; float v2 = texture(uVeg, uv + off).r; uv += off * smoothstep(.1, .7, min(veg, v2));
   }
@@ -302,14 +313,16 @@ void main(){
     vec2 g = (Q.xz + uKeyDir.xz / max(uKeyDir.y, .2) * 2300. + uDrift) / 15000.; sh = 1. - uShadow * smoothstep(.44, .56, texture(uNoise, vec3(g, .5)).b) * mix(.55, .82, far); }
   // Under stars alone snow and sky are equally bright, and a white summit would vanish; the eye still tells them apart.
   vec3 land = texture(uDirect, uv).rgb * sh + texture(uAmbientT, uv).rgb * (1. + uFlash * 9. * (.4 + uNight) + STARLIT * uNight * far);
-#ifdef GARDEN
+#if defined(GARDEN) || defined(CANAL)
   vec3 marks = texture(uVeg, uv).rgb; marks.gb *= 1. - smoothstep(.10, .25, marks.r); // leaves in front; and compression leaks a little from one mask into the next
   if (uGarden.y > .01 && marks.b > .12 && uv.y > uView.z) { // rain on the flagstones: the low ones hold water, the others a dull shine
     float tilt = (uv.y - uView.z) * 2. * uView.x / uView.y, z = uGarden.x / tilt; vec2 p = vec2(ray.x, 1.) * z; float low = clamp((marks.b - .25) / .75, 0., 1.), lie = texture(uNoise, vec3(p * .11, .2)).b * .6 + texture(uNoise, vec3(p * .43, .6)).b * .4;
     float pool = smoothstep(.0, EDGE, low * .55 + lie * .62 - mix(.80, .58, uGarden.y)), rough; vec2 s = slope(p, z * uTexel.y * 1.2, rough) * .3 * mix(.4, 1., pool);
-    vec3 rc = mirrored(uv, s, uGarden.x, mix(.05, .009, pool), hash(gl_FragCoord.xy) - .5, 14.); float fr = .02 + .98 * pow(1. - clamp(-dir.y, 0., 1.), 5.);
+    vec3 rc = mirrored(uv, s, uGarden.x, mix(.05, DULL, pool), hash(gl_FragCoord.xy) - .5, 14.); float fr = .02 + .98 * pow(1. - clamp(-dir.y, 0., 1.), 5.);
     land = mix(land * mix(1., .7, pool * uGarden.y), rc, clamp(fr * mix(.55, 1.6, pool) + .05 * pool, 0., .8) * SHINE * uGarden.y * smoothstep(.12, .24, marks.b));
   }
+#endif
+#ifdef GARDEN
   if (marks.g > .25) { // the fountain's basins
     vec4 b = abs(uv.y - uBasin0.y) < abs(uv.y - uBasin1.y) ? uBasin0 : uBasin1; if (abs(uv.y - uBasin2.y) < abs(uv.y - b.y)) b = uBasin2;
     float k = 2. * uView.x / uView.y, z = b.w / max((uv.y - uView.z) * k, .001), z0 = b.w / ((b.y - uView.z) * k); vec2 p = vec2(ray.x * z, z) - vec2((b.x - .5) * 2. * uView.x * z0, z0); float r = length(p), run = uGarden.z, small = b.z < 1. ? 1. : 0., N = small > .5 ? 9. : 15., foam = 0.;
@@ -417,6 +430,10 @@ void main(){
 #ifdef RIVER
     body = (uFogColor * .8 + uKey * .1) * vec3(.040, .085, .105);
 #endif
+#ifdef CANAL
+    // Silt and leaf mould: green-brown, and nothing to be seen below a hand's depth.
+    tr = exp(-depth * vec3(2.6, 2.2, 3.4)); body = (uFogColor * .5 + uKey * .14 * sh) * vec3(.046, .058, .024);
+#endif
     vec3 under = bed * tr * .8 + body * (1. - tr);
 #ifdef POND
     vec4 fish = uKoiUp > .01 ? carp(wp + s * .10, foot) : vec4(0.); under = mix(under, fish.rgb * exp(-vec3(.62, .26, .21) * .45) * (uFogColor * .42 + uKey * .10 * sh + texture(uGlow, uv).rgb * uGlowAmt * .5), fish.a * uKoiUp * .92);
@@ -467,6 +484,7 @@ export const COMPOSE_GARDEN = COMPOSE.replace('#version 300 es\n', '#version 300
 /** A small garden pond seen from under the eaves of a house: still water, carp, and no rain this side of the roof. */
 export const COMPOSE_POND = COMPOSE_GARDEN.replace('#define GARDEN\n', '#define GARDEN\n#define POND\n')
 
+export const COMPOSE_CANAL = COMPOSE.replace('#version 300 es\n', '#version 300 es\n#define CANAL\n')
 export const COMPOSE_WET = COMPOSE_RIVER.replace('#define RIVER\n', '#define RIVER\n#define WET_DECK\n')
 
 /** An oil flame: a small bright leaf of light with a dark foot, in a wide soft glow. */

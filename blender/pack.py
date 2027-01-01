@@ -37,6 +37,12 @@ def view(v):
         near = ld[..., 0].copy()
         for ax in (0, 1): near = np.min([np.roll(near, i, ax) for i in (-2, -1, 0, 1, 2)], 0)
         ld = np.where((u[..., 2:] > .08) & (near[..., None] < .25), near[..., None], ld)
+    if v == 'mirror':  # where the mirror looks under a bank there may be no distance at all; take the nearest neighbour's, or the page sees blue air many miles deep
+        hole = (k[..., 0] <= .02) & (c[..., 3] > .5); ld = np.where(hole[..., None], 9., ld)
+        for _ in range(60):
+            if not (ld > 8).any(): break
+            m = np.min([np.roll(ld, i, ax) for ax in (0, 1) for i in (-1, 1)], 0); ld = np.where(ld > 8, m, ld)
+        ld = np.minimum(ld, 1.)
     jobs = [('albedo', np.sqrt(np.clip(grade(alb, v), 0, None)), q), ('alpha', c[..., 3:], 92), ('depth', ld, 95)] + ([('veg', u[..., 2:] / np.maximum(k, .02) * (k > .02), 92)] if v == 'main' else [])
     if v == 'main' and os.path.exists(f'{src}/main/marks.exr'): n_, a_, q_ = jobs.pop(); m_ = read(f'{src}/main/marks.exr')('Combined', 'RGB'); jobs.append((n_, np.concatenate([a_, m_[..., 1:2], m_[..., 2:]], -1), 94))  # wind, fountain water and wet paving share one picture
     jobs.append(('sky_f', np.sqrt((c[..., :3] @ L)[..., None] / al / SKY), q))

@@ -3,7 +3,7 @@ import type { StageState } from './drive'
 import type { Atmosphere } from './atmosphere'
 import { flagFlight, hazeGrey, luminance } from './drive'
 import { cityGlow, SKY_H, SKY_W } from './atmosphere'
-import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_GARDEN, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, RELIGHT, VERT } from './shaders'
+import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_CANAL, COMPOSE_GARDEN, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, RELIGHT, VERT } from './shaders'
 import { KOI, koiAt } from './koi'
 
 type GL = WebGL2RenderingContext
@@ -119,7 +119,7 @@ export class StageRenderer {
     const need = Math.max(window.innerWidth, window.innerHeight * scene.aspect) * Math.min(window.devicePixelRatio || 1, 1.5)
     const w = need <= 1500 ? 1600 : need <= 2050 ? 2048 : 2560
     this.size = { w, h: Math.round(w / scene.aspect) }
-    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : COMPOSE)
+    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : scene.boat ? COMPOSE_CANAL : COMPOSE)
     this.programs = { noise: new Program(gl, VERT, NOISE), pair: new Program(gl, VERT, PAIR), clouds: new Program(gl, VERT, CLOUDS), aurora: new Program(gl, VERT, AURORA), relight: new Program(gl, VERT, RELIGHT), compose, wet: scene.deck ? new Program(gl, COMPOSE_VERT, COMPOSE_WET) : compose, flies: new Program(gl, FIREFLY_VERT, FIREFLY_FRAG), petals: new Program(gl, PETAL_VERT, PETAL_FRAG), flames: new Program(gl, FIREFLY_VERT, FLAME_FRAG), flag: new Program(gl, FLAG_VERT, FLAG_FRAG), falls: new Program(gl, FALL_VERT, FALL_FRAG) }
     gl.bindVertexArray(gl.createVertexArray())
     this.makeNoise(96)
@@ -230,7 +230,7 @@ export class StageRenderer {
         ...(this.size.w < 2560 && !small ? { resizeWidth: Math.round(this.size.w * k), resizeHeight: Math.round(this.size.h * k), resizeQuality: 'high' as const } : {}),
       })
       if (this.dead) { bmp.close(); return }
-      const { gl } = this, t = this.newTexture(), color = COLOR.has(name.replace('mirror_', '')) || (name === 'veg' && !!this.scene.fountain)
+      const { gl } = this, t = this.newTexture(), color = COLOR.has(name.replace('mirror_', '')) || (name === 'veg' && !!(this.scene.fountain || this.scene.boat))
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
       gl.texImage2D(gl.TEXTURE_2D, 0, color ? gl.RGB8 : gl.R8, color ? gl.RGB : gl.RED, gl.UNSIGNED_BYTE, bmp)
       this.bytes += bmp.width * bmp.height * (color ? 4 : 1)
@@ -347,6 +347,7 @@ export class StageRenderer {
       uWind: s.wind, uWindDir: s.windDir, uRain: s.rain, uSnow: s.snow, uSmoke: scene.mugs ? s.steam : s.fireflies > 0.6 ? 0.35 : 0.8, uMug2: scene.mugs?.[1] ?? [0, 0], uDeck: [scene.deck ?? 0, scene.deck ? s.wet : 0], uKeyLum: luminance(s.key), uCA: shift(a.at), uCB: shift(b.at), uMoon: [s.moon.az, s.moon.el, 1 / s.exposure, s.moon.visible], uMoonLit: s.moon.lit, uMoonPose: [s.moon.axis, s.moon.size], uMoonLight: s.moon.light,
       uChimney: scene.chimney ? [scene.chimney.x, scene.chimney.y, scene.chimney.size, 1] : scene.mugs ? [...scene.mugs[0], 0.07, 0.17] : [0, 0, 0, 1], uFogColor: s.fogColor, uAir: airFor(scene, s), uPuddles: [scene.puddles ? 1 : 0, s.wet, scene.terrace ?? 0, scene.sunken ?? 0], uFoot: footOf(scene), uEve: scene.city ? s.lamps * (1 - s.night) * (1 - s.fog) : 0, uKey: s.key, uKeyDir: this.keyDir(s), uDrift: this.drift, uBolt: [this.bolt, 0],
       ...(scene.fountain && this.meta.fountain ? { uSnowLies: s.snowCover, uGarden: [scene.fountain, s.wet, s.flow, s.rain], uBasin0: this.meta.fountain.pools[0], uBasin1: this.meta.fountain.pools[1], uBasin2: this.meta.fountain.pools[2] } : {}),
+      ...(scene.boat ? { uGarden: [scene.boat, s.wet, 0, s.rain] } : {}),
       ...(scene.eaves ? { uEaves: [Math.cos(scene.eaves.turn), Math.sin(scene.eaves.turn), scene.eaves.side, scene.eaves.end], uKoiUp: s.koi, ...Object.fromEntries(Array.from({ length: KOI }, (_, i) => [`uKoi[${i}]`, koiAt(i, this.clock)])) } : {}),
     }, { uSky: this.skyTex, uDirect: this.main.tex[0], uAmbientT: this.main.tex[1], uAlpha: T('alpha'), uDepth: T('depth'), uWater: T('water'), uVeg: T('veg'), uMDirect: this.mirror.tex[0], uMAmbient: this.mirror.tex[1], uMDepth: T('mirror_depth'), uCloudA: a.t.tex[0], uCloudB: b.t.tex[0], uGlow: T('glow'), uAurora: this.aurora?.tex[0] ?? this.skyTex, uMoonTex: T('moon') }, this.volume)
     gl.drawArrays(gl.TRIANGLES, 0, 3)

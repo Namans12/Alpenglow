@@ -1,0 +1,23 @@
+"""The Kerala backwaters, seen from the bow of a houseboat: blender -b --factory-startup --python kerala.py -- <assets> <out> [quick]
+World: x right, y into the picture, z up with the water at 0. The boat has its own frame (BM): y runs forward to the prow. Everything here is invented and grown or built from scratch."""
+import os, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+for f in ('kit.py', 'tree.py'): exec(open(os.path.join(HERE, f), encoding='utf8').read())
+exec(open(os.path.join(HERE, 'india.py'), encoding='utf8').read().split('# ---------- a house ----------')[0].split("exec(open(os.path.join(HERE, f), encoding='utf8').read())", 1)[1])  # its plaster, timber, tiles and walls
+QUICK = sys.argv[-1] == 'quick'; EYE, HF, HOR, A169 = 2.3, 58., .57, 16 / 9; TH = 2 * math.tan(math.radians(HF / 2))
+BM = Matrix.Translation((-1.5, 2.35, 0)) @ Matrix.Rotation(math.radians(11.9), 4, 'Z')
+def placed(mark, mw):
+    """everything made since `mark` was built in its own frame: set it in the world"""
+    bpy.context.view_layer.update()
+    for o in C.objects:
+        if o not in mark: o.matrix_world = mw @ o.matrix_world
+for f in ('materials', 'plants', 'banks', 'houses', 'boats', 'bow'): exec(open(os.path.join(HERE, 'kerala', f + '_.py'), encoding='utf8').read())
+# ---------- camera, memory, save ----------
+for me in [m for m in bpy.data.meshes if not m.users]: bpy.data.meshes.remove(me)
+for im in [i for i in bpy.data.images if not i.users]: bpy.data.images.remove(im)
+cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); C.objects.link(co); S.camera = co; S['nosnow'] = 1
+cam.angle = math.radians(HF); cam.clip_start = .2; cam.clip_end = 60000; co.location = (0, 0, EYE); co.rotation_euler = (math.pi / 2, 0, 0); cam.shift_y = (HOR - .5) / A169; S.render.resolution_x, S.render.resolution_y = 2560, 1440
+from bpy_extras.object_utils import world_to_camera_view
+bpy.context.view_layer.update(); q = world_to_camera_view(S, co, CHAI); print('steam', round(q.x, 4), round(1 - q.y, 4))
+S.render.threads_mode, S.render.threads = 'FIXED', 3; S.render.use_simplify = True; S.cycles.texture_limit_render = '2048'; bpy.context.preferences.filepaths.use_relative_paths = False
+bpy.ops.wm.save_as_mainfile(filepath=f'{OUT}/kerala.blend', compress=False); print('SAVED kerala', sum(len(o.data.polygons) for o in C.objects if o.type == 'MESH'))
