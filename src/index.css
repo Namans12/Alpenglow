@@ -81,15 +81,17 @@ button:disabled { opacity: .35; cursor: default; }
 .panel .segments button { flex: 1; height: 32px; padding: 0 8px; border-radius: 8px; }
 .panel .seasons button { flex: auto; padding: 0 6px; }
 .panel .segments button[aria-pressed='true'] { background: #f0d9b0; color: #1b1a16; }
-.scene header { display: flex; align-items: center; justify-content: space-between; margin-bottom: -6px; }
-.scene header strong { font-size: 16px; font-weight: 600; }
+/* The way out stays at hand however far the list is scrolled. */
+.scene header { position: sticky; top: -14px; z-index: 1; display: flex; align-items: center; gap: 6px; margin: -14px -16px -6px; padding: 10px 12px 8px 16px; border-radius: 16px 16px 0 0; background: #10181ef5; }
+.scene header::after { content: ''; position: absolute; inset: 100% 0 auto; height: 10px; background: linear-gradient(#10181ef5, #10181e00); pointer-events: none; }
+.scene header strong { margin-right: auto; font-size: 16px; font-weight: 600; }
 .scene-time { display: grid; grid-template-columns: 1fr auto; gap: 2px; }
 .scene-time output { font-variant-numeric: tabular-nums; }
 .scene-time input { grid-column: 1 / -1; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .panel .chips button { padding: 0 13px; height: 34px; border-radius: 17px; background: #ffffff14; }
 .panel .chips button[aria-pressed='true'] { background: #f0d9b0; color: #1b1a16; }
-.panel .scene-live { background: #ffffff1f; }
+.panel .scene-live { height: 32px; padding: 0 12px; background: #ffffff1f; }
 
 @media (max-width: 640px) {
   .readout { left: 22px; top: max(24px, env(safe-area-inset-top)); }

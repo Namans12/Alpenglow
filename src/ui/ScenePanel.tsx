@@ -42,7 +42,7 @@ export function ScenePanel({ minutes, live, onMinutes, preset, onPreset, place, 
   const town = scene.home.name.split(',')[0], isLive = live && !preset && (!season || !!scene.calendar)
   return (
     <section className="scene panel" aria-label="Scene">
-      <header><strong>{isLive ? 'Live' : 'Preview'}</strong><button onClick={onClose} aria-label="Close"><CloseIcon /></button></header>
+      <header><strong>{isLive ? 'Live' : 'Preview'}</strong>{!isLive && <button className="scene-live" onClick={onLive}>Back to live</button>}<button onClick={onClose} aria-label="Close"><CloseIcon /></button></header>
       <div className="places" role="group" aria-label="Scene">
         {SCENES.map(s => <button key={s.id} aria-pressed={s.id === scene.id} onClick={() => onScene(s)}><img src={thumbOf(s)} alt="" width="136" height="76" /><span>{s.label}</span></button>)}
       </div>
@@ -64,7 +64,6 @@ export function ScenePanel({ minutes, live, onMinutes, preset, onPreset, place, 
       {scene.seasons && <div className="segments seasons" role="group" aria-label="Season">
         {[null, ...SEASONS.filter(s => scene.seasons![s])].map(id => <button key={id ?? 'now'} aria-pressed={season === id} onClick={() => onSeason(id)}>{id ? NAMES[id] : 'Now'}</button>)}
       </div>}
-      <button className="scene-live" disabled={isLive} onClick={onLive}>Back to live</button>
       <form onSubmit={search}>
         <label htmlFor="place">My location{place ? `: ${place}` : ''}</label>
         <div><input id="place" value={query} onChange={e => setQuery(e.target.value)} placeholder="Set a city" /><button type="submit">Set</button></div>

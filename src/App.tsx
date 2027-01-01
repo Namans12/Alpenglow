@@ -88,10 +88,10 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPanel(false)
       if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'f') fullscreen()
       if (e.key === 't') setPanel(v => !v)
-      if (e.key === 'Escape') setPanel(false)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -110,7 +110,7 @@ export default function App() {
   const label = preset ? PRESETS.find(p => p.id === preset)!.label : known ? report.weather?.label ?? weather.label : undefined
   const degrees = !preset && known && report.weather?.temperatureC != null ? `${Math.round(report.weather.temperatureC)}°` : null
   return (
-    <main className="app" data-idle={idle} data-panel={panel}>
+    <main className="app" data-idle={idle} data-panel={panel} onPointerDown={e => { if (!(e.target as Element).closest('.panel, .controls')) setPanel(false) }}>
       <Stage date={date} look={look} latitude={latitude} longitude={longitude} weather={weather} scene={scene} />
       <div className="readout" data-side={scene.clock}>
         <time dateTime={today.toISOString()}>{clock(zone).replace(/\s?[AP]M/i, '')}</time>
