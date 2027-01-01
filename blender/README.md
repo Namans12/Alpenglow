@@ -34,6 +34,9 @@ The house has its own frame, turned by `TURN` about `HO`; `eaves` in `src/stage/
 `kyoto/fountain.py` finds the bamboo spout and its basin. The carp are not in the bake: `src/stage/koi.ts` moves them over open water, in metres from the eye, so check their loops there if the shore (`SHORE` in `land_.py`) changes.
 The builder also writes `grade.json`, which `pack.py` reads: how much colour moss and dark lacquer keep, and that the lamps shine through half-clear paper screens.
 It bakes without `BAKE_LEAN` in about 5 to 6 GB. With `BAKE_PAUSE=1` the bake stops once, printing `PAUSED`, before the layers that change every material; start it again and it finishes with clean memory. Summer goes into a folder called `green` here too.
+`udaipur.py` runs the files in `udaipur/` (`-- <assets> <out> <summer|winter>`): green hills after the monsoon and straw-coloured ones from November, packed as `udaipur-green` and `udaipur-dry`. The hills across Lake Pichola are survey data
+(`dem.py <dir> udaipur`, then `terrain.py udaipur <npz> <out>`); the palace, the town, the steps and the pavilion are invented. The steps have their own frame, turned by `TURN` about the pavilion's corner `P0`. The builder writes `flames.json`, where the page draws the oil lamps.
+Bake its summer into a folder called `green` and its winter into `dry`.
 `mugs` in `src/stage/scenes.ts` says where the coffee steams, `deck` how far below the eye the terrace lies, so rain can leave a shine on it.
 A bake folder named `winter` or `summer` gets the small colour corrections in `pack.py`. A material with a value node called `LAMP`
 shines only in the lamp layer (windows, street lamps, the paper lantern), and one named `sway_...` moves in the wind.
@@ -41,7 +44,7 @@ A scene with `S['pools']` has no lake: the `pool` attribute on its paving says h
 `WINDOW` marks lit rooms (own layer; `WINID` gives each room its hour and lamp colour), and lights named `flame...` go in a layer for open flames.
 `S['nosnow']` skips the snow layer where snow never lies.
 
-Sources, run with `python -I`: `dem.py <dir> <teton|ersfjord|fuji>` downloads elevation tiles, `terrain.py <teton|ersfjord|fuji|villa> <dem.npz> <out>` turns them
+Sources, run with `python -I`: `dem.py <dir> <teton|ersfjord|fuji|udaipur>` downloads elevation tiles, `terrain.py <teton|ersfjord|fuji|villa|udaipur> <dem.npz> <out>` turns them
 into the mountain mesh, and `ph.py <assets> <lake|nordic|india>` downloads the models and textures; New York has its own list in `newyork/assets.py <assets>`. Fuji uses models from the first two sets, the lane from all three.
 With 4 GB of graphics memory, the last layer of `bake.py ... main` (guide) can run out straight after the snow layer. Run the same command again and it adds only that layer.
 If memory runs short, look at the textures first: every picture counts twice, on the graphics card and in memory. The villa caps them at 1024, finer than a pixel at its distances, and went from 8.6 to 5.8 GB.
@@ -56,5 +59,5 @@ with its real place (`home`) and what its ground does in snow (`ground`). Bakes 
 
 New York's building outlines, heights and years: [NYC Open Data, Building Footprints](https://data.cityofnewyork.us/d/5zhs-2jue).
 
-Sources: models and textures from [Poly Haven](https://polyhaven.com) (CC0). Terrain: Teton Range, Wyoming, Ersfjord, Norway, and Mount Fuji, Japan, from
+Sources: models and textures from [Poly Haven](https://polyhaven.com) (CC0). Terrain: Teton Range, Wyoming, Ersfjord, Norway, Mount Fuji, Japan, and the Aravalli hills, India, from
 [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (USGS 3DEP, Kartverket, NASA SRTM and others).

@@ -131,7 +131,15 @@ export const KYOTO_GARDEN: StageScene = {
   eaves: { turn: Math.atan(0.25), side: 0.786, end: 11.5 },
   home: { name: 'Kyoto, Japan', latitude: 35.03, longitude: 135.79, zone: 'Asia/Tokyo', months: [4, 28] }, ground: 'follow', fireflies: true,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN]
+export const UDAIPUR_LAKE: StageScene = {
+  ...LAKE_CABIN, id: 'udaipur-lakefront', label: 'Udaipur lakefront', dir: '/stage/udaipur-green',
+  seasons: { summer: '/stage/udaipur-green', winter: '/stage/udaipur-dry' }, cover: 'winter',
+  // The monsoon turns the Aravalli hills green in early July; by mid-November the grass has gone to straw again.
+  calendar: [[1, 'winter'], [186, 'summer'], [319, 'winter']],
+  horizon: 0.5, eyeHeight: 3.75, focusX: 0.8, chimney: null, air: 1, shore: 740, rooms: true, flames: true,
+  home: { name: 'Lake Pichola, Udaipur', latitude: 24.57, longitude: 73.683, zone: 'Asia/Kolkata', months: [16, 32] }, ground: 'never', fireflies: false,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */

@@ -406,13 +406,13 @@ void main(){
 #endif
     } rc *= .25;
     // Glitter path from the sun or moon.
-    vec3 hv = normalize(uKeyDir - wd); vec2 hs = -hv.xz / hv.y; float m2 = rough * 2.2 + .0011 + uWind * .004; vec2 e = hs + s * .9; float sp = exp(-dot(e, e) / (2. * m2)) / m2 * .013; 
+    vec3 hv = normalize(uKeyDir - wd); vec2 hs = -hv.xz / hv.y; float tg = t, m2 = rough * 2.2 + .0011 + uWind * .004; vec2 e = hs + s * .9; float sp = exp(-dot(e, e) / (2. * m2)) / m2 * .013; 
 #ifdef POND
     vec2 gp = wp * vec2(1.3, .42) + .9 * (vec2(texture(uNoise, vec3(wp * .21, .2)).b, texture(uNoise, vec3(wp * .17 + .4, .7)).b) - .5) + s * 9.; sp *= gap * gap; // so near, the pattern must not repeat
 #else
-    vec2 gp = wp * vec2(.3, .075) / max(foot * 2.4, .05);
+    vec2 gp = wp * vec2(.3, .075) / max(foot * 2.4, .05); tg += dot(gp, vec2(1.18, 2.)); // each repeat of the noise comes from another depth of it, or the path shows a grid
 #endif
-    float gl = smoothstep(.5, .64, texture(uNoise, vec3(gp - t * vec2(.05, .03), t * .22)).b * .6 + texture(uNoise, vec3(gp * 2.3 + .37 + t * vec2(.04, .07), t * .31)).b * .4); rc += uKey * sp * (.45 + 1.3 * gl) * vPath * (1. - exp(-uKeyLum * 40.));
+    float gl = smoothstep(.5, .64, texture(uNoise, vec3(gp - t * vec2(.05, .03), tg * .22)).b * .6 + texture(uNoise, vec3(gp * 2.3 + .37 + t * vec2(.04, .07), tg * .31)).b * .4); rc += uKey * sp * (.45 + 1.3 * gl) * vPath * (1. - exp(-uKeyLum * 40.));
     float depth = dist > wt ? min(dist - wt, 60.) * .9 : 0.; if (A < .5 || uDeck.x > 0.) depth = 60.; /* a city river is too deep and murky to show its bed */ vec3 bed = texture(uDirect, uv).rgb * sh + texture(uAmbientT, uv).rgb; vec3 tr = exp(-depth * vec3(.62, .26, .21)); vec3 body = (uFogColor * .5 + uKey * .12) * vec3(.012, .052, .058); 
 #ifdef RIVER
     body = (uFogColor * .8 + uKey * .1) * vec3(.040, .085, .105);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
 import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth } from './drive'
-import { INDIA_LANE, ITALIAN_VILLA, KYOTO_GARDEN, LAKE_CABIN, NEW_YORK, lightWeights, pictureFor } from './scenes'
+import { INDIA_LANE, ITALIAN_VILLA, KYOTO_GARDEN, LAKE_CABIN, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
 import { cloudLook, cropFor, jumped } from './StageRenderer'
 import { PRESETS } from '../ui/presets'
 import { clockLongitude, skyPositions } from '../core/ephemeris'
@@ -134,6 +134,13 @@ describe('computeStage', () => {
     const p = (month: number, day: number, white = false) => pictureFor(KYOTO_GARDEN, white, new Date(2026, month - 1, day))
     expect(p(4, 5).dir).toContain('spring'); expect(p(7, 1).dir).toContain('summer'); expect(p(11, 25).dir).toContain('autumn'); expect(p(12, 31).dir).toContain('winter'); expect(p(2, 1).dir).toContain('winter'); expect(p(11, 25, true).dir).toContain('winter')
     expect(p(4, 5).drift).toBeDefined(); expect(p(11, 25).drift).toBeDefined(); expect(p(7, 1).drift).toBeUndefined(); expect(p(2, 1).drift).toBeUndefined()
+  })
+  it('greens the hills of Udaipur for the monsoon, never shows snow there, and lights its oil lamps on dry evenings', () => {
+    const p = (month: number, day: number) => pictureFor(UDAIPUR_LAKE, false, new Date(2026, month - 1, day)).dir
+    expect(p(1, 1)).toContain('dry'); expect(p(5, 20)).toContain('dry'); expect(p(8, 1)).toContain('green'); expect(p(10, 20)).toContain('green'); expect(p(12, 1)).toContain('dry')
+    expect(UDAIPUR_LAKE.ground).toBe('never')
+    const flames = (w: Partial<typeof clear>) => computeStage(UDAIPUR_LAKE, at(20.5), 24, { ...clear, ...w }).flames
+    expect(flames({})).toBeGreaterThan(0.9); expect(flames({ rainIntensity: 0.6 })).toBe(0)
   })
   it('sends the carp to the bottom in the cold, and keeps them out of every other water', () => {
     const koi = (w: Partial<typeof clear>, scene = KYOTO_GARDEN) => computeStage(scene, at(12), 35, { ...clear, ...w }).koi

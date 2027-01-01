@@ -1,8 +1,8 @@
-"""Downloads elevation tiles: python -I dem.py <new empty dir> <teton|ersfjord|fuji>"""
+"""Downloads elevation tiles: python -I dem.py <new empty dir> <teton|ersfjord|fuji|udaipur>"""
 import numpy as np, math, os, urllib.request, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
-BOX = dict(teton=(44.06, -111.08, 43.60, -110.45), ersfjord=(69.80, 18.12, 69.60, 18.72), fuji=(35.56, 138.52, 35.27, 138.97))  # north, west, south, east
+BOX = dict(teton=(44.06, -111.08, 43.60, -110.45), ersfjord=(69.80, 18.12, 69.60, 18.72), fuji=(35.56, 138.52, 35.27, 138.97), udaipur=(24.72, 73.45, 24.45, 73.75))  # north, west, south, east
 D, NAME = sys.argv[1:3]; Z = 13; os.makedirs(D, exist_ok=True)
 def tile(lat, lon):
     n = 2 ** Z; return (lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
