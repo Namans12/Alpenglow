@@ -31,6 +31,16 @@ vec3 tone(vec3 c){ // AgX, with a slightly punchy look
   return mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116) * c;
 }`
 
+/** The swell, shared by the water and by the spray it throws up. A crest is a line of equal travel time; `lag` is how much later it gets here than over deep water. */
+const SWELL = `
+uniform vec4 uSwellDir, uSeaBox; uniform float uSwellAmp; uniform sampler2D uSwell; const float PERIOD = 7.6;
+float crest(vec2 p, float lag, out float amp, out float n){ // where we are between two crests, -.5 .. .5; more than 0 once one has passed
+  float wob = texture(uNoise, vec3(p / 230., .37)).b - .5, phi = (uTime - dot(p, uSwellDir.xy) * uSwellDir.z - lag - wob * 5.) / PERIOD; n = floor(phi + .5);
+  amp = uSwellAmp * (.40 + 1.35 * smoothstep(.36, .64, texture(uNoise, vec3(dot(p, vec2(-uSwellDir.y, uSwellDir.x)) / 150., n * .137, .71)).b)); return phi - n;
+}
+vec4 chart(vec2 p){ vec2 q = (p - uSeaBox.xy) / uSeaBox.zw; vec2 e = min(q, 1. - q); return min(e.x, e.y) < .002 ? vec4(0., 40., 1., -9.) : texture(uSwell, q); } // lag, metres from the rocks, exposure, height of rock or bed
+`
+
 /** Tileable noise volume: R = billowy base, G = fine erosion, B = smooth fbm. */
 export const NOISE = HEAD + `
 uniform float uSlice; uniform float uSize; out vec4 o;
@@ -168,7 +178,10 @@ void main(){
 export const COMPOSE = HEAD + VIEW + SKY + `
 uniform sampler2D uDirect, uAmbientT, uAlpha, uDepth, uWater, uVeg, uMDirect, uMAmbient, uMDepth, uCloudA, uCloudB, uGlow; uniform sampler3D uNoise;
 uniform vec4 uCrop; uniform vec2 uRes, uTexel; uniform float uTime, uTop, uBlend, uExposure, uStars, uGlowAmt, uFlash, uNight, uShadow, uHaze, uMist, uFog, uCeil, uWind, uWindDir, uRain, uSnow, uSmoke, uKeyLum;
-uniform sampler2D uAurora; uniform float uAuroraAmt; uniform vec4 uCA, uCB, uMoon, uChimney; uniform vec3 uFogColor, uKey, uKeyDir; uniform sampler2D uMoonTex; uniform vec3 uMoonLit; uniform vec2 uMoonPose; uniform vec3 uAir; uniform float uFoot; uniform vec2 uMug2, uDeck; uniform vec4 uPuddles; // is it paving, how wet, height of its raised part, height of the part below the step (negative)
+#ifndef SEA
+uniform sampler2D uAurora;
+#endif
+uniform float uAuroraAmt; uniform vec4 uCA, uCB, uMoon, uChimney; uniform vec3 uFogColor, uKey, uKeyDir; uniform sampler2D uMoonTex; uniform vec3 uMoonLit; uniform vec2 uMoonPose; uniform vec3 uAir; uniform float uFoot; uniform vec2 uMug2, uDeck; uniform vec4 uPuddles; // is it paving, how wet, height of its raised part, height of the part below the step (negative)
  uniform float uMoonLight, uOver, uDull, uEve; uniform vec2 uDrift; uniform vec2 uBolt; flat in vec2 vSunAt, vMoonAt, vGlare; flat in float vPath; flat in vec4 vLow; out vec4 o;
 vec4 clouds(vec2 uv, bool sharp){
   vec2 q = vec2(uv.x, min(uv.y / uTop, 1.)); if (!sharp) return mix(texture(uCloudA, q - uCA.xy), texture(uCloudB, q - uCB.xy), uBlend);
@@ -202,13 +215,17 @@ vec3 skyAt(vec2 uv, bool sharp){
   vec3 d = normalize(rayAt(uv)); d.y = abs(d.y); vec3 c = clearSky(d); vec4 cl = clouds(uv, sharp);
   vec3 s = vec3(sin(uSun.x) * cos(uSun.y), sin(uSun.y), cos(uSun.x) * cos(uSun.y)); float a = acos(clamp(dot(d, s), -1., 1.));
   if (sharp) { float mc; vec3 mo = vec3(0.); mc = 0.; if (uMoon.w > .001) mo = moonDisc(d, mc); if (uStars > .01) c += stars(d) * uStars * .05 * (1. - mc); c += mo * uMoon.w; }
+#ifndef SEA
   if (uAuroraAmt > .001) c += texture(uAurora, vec2(uv.x, min(uv.y / uTop, 1.))).rgb * uAuroraAmt;
+#endif
   c += uSunColor * uSun.z * (smoothstep(.0105, .0085, a) * 60. + .55 * exp(-a * 42.) + .1 * exp(-a * 11.));
   return c * cl.a + cl.rgb + uFlash * vec3(.55, .62, .8) * (.25 + 1.2 * (1. - cl.a)) * exp(-3. * abs(uv.x - uBolt.x));
 }
 // Lake surface slope at world point p; detail finer than the pixel footprint fades to roughness.
 #ifdef POND
 const float POOL = 2.2, LOW = .34, EDGE = .30, SHINE = .55; // sheltered by trees and house: small, low waves
+#elif defined(PADDY)
+const float POOL = 1.7, LOW = .38, EDGE = .26, SHINE = .8; // a hand's depth of water between banks: hardly a ripple
 #elif defined(CANAL)
 const float POOL = 1., LOW = 1., EDGE = .26, SHINE = .8; // a wide canal, and planks that soak at the edge of each puddle
 #else
@@ -232,6 +249,7 @@ vec2 swell(vec2 p, float foot, out float rough){
   rough += uRain * .0012; return s;
 }
 #endif
+/*SEA*/
 float plume(vec2 uv, vec2 at){ // uChimney.w is its size next to a chimney's
   float t = uTime * (uChimney.w < 1. ? 2.6 : 1.); vec2 q = (uv - at) * vec2(uView.y, 1.) / uChimney.w; float h = -q.y; if (h < -.004 || h > .34 || abs(q.x) > .8) return 0.;
   float bend = uWindDir * (.1 + uWind * 1.3) * h * (1. + 1.8 * h), w = uChimney.z * .42 + h * (.2 + .16 * uWind);
@@ -359,8 +377,28 @@ void main(){
 #ifdef POND
   if (uGarden.y > .01) land *= 1. - .30 * uGarden.y * shelter(dir, dist) * (1. - marks.b) * smoothstep(60., 30., dist); // earth, moss and bark darken as they soak
 #endif
+#ifdef SEA
+  // The sea has height here: follow the eye's ray down to the wave it really meets, in front of or behind each rock.
+  float seaT = 0., seaG = 0., seaA = 0., seaH = 0., under_ = 0.; vec4 seaM = vec4(0., 40., 1., -9.); vec3 foamC = uFogColor * 1.02 + uKey * (.16 + .46 * clamp(uKeyDir.y * 1.6, 0., 1.)) * sh;
+  if (uv.y > uView.z + .0005) {
+    float drop = max(-dir.y, 1e-4), zr = texelFetch(uWater, ivec2(uv * vec2(textureSize(uWater, 0))), 0).g * 8. - 4.; bool known = A > .02 && zr < 3.7 && uView.w - drop * dist < 5.; float t0 = uView.w / drop; seaT = t0;
+    if ((water > .003 || known) && t0 < 190.) {
+      float top = min(2.6 * uSwellAmp, 3.4), tr = known ? (uView.w - zr) / drop : 1e6, ta = (uView.w - top) / drop, tb = (uView.w + .32 * uSwellAmp) / drop, was = top, at = ta; bool hit = false;
+      for (int i = 1; i <= 9; i++) { float tt = mix(ta, tb, float(i) / 9.), y = uView.w - drop * tt, gap_ = y - seaAt(dir.xz * tt, seaM, seaG, seaA); if (gap_ < 0.) { float a = at; at = mix(at, tt, clamp(was / (was - gap_), 0., 1.)); y = uView.w - drop * at; float g2 = y - seaAt(dir.xz * at, seaM, seaG, seaA); at = g2 < 0. ? mix(a, at, clamp(was / (was - g2), 0., 1.)) : mix(at, tt, clamp(g2 / (g2 - gap_), 0., 1.)); hit = true; break; } was = gap_; at = tt; }
+      seaT = at; seaH = seaAt(dir.xz * at, seaM, seaG, seaA); float over = (tr - at) * drop; under_ = max(tr - at, 0.);
+      if (known) { float cov = smoothstep(-.02, .10, over) * smoothstep(2.6, 1.9, zr); vec2 on_ = dir.xz * tr; if (zr > -.04) { 
+          float age = seaG < 0. ? seaG + 1. : seaG, peak = seaH + .30 * uSwellAmp, film_ = smoothstep(peak * .25 + seaA * 1.15 + .25, seaA * .5, zr) * exp(-age * 7.5) * smoothstep(.25, .9, seaA * seaM.b); // what runs back off the rock
+          land = mix(land, foamC * .8, film_ * smoothstep(.40, .62, texture(uNoise, vec3(on_.x * .55, zr * .16 + t * .05, on_.y * .55)).b * .6 + texture(uNoise, vec3(on_.x * 1.7, zr * .3 + t * .16, on_.y * 1.7)).b * .4) * .8); } water = zr > -3.4 ? max(cov, 1. - A) : 1.; }
+    }
+  }
+#endif
   vec3 sky = vec3(0.); if (A < .995 && water < .995) sky = skyAt(uv, true);
-  vec3 horizonC = clearSky(normalize(vec3(ray.x, .035, 1.))); float veil = 1. - (1. - uRain * .9) * (1. - uSnow * .95); 
+#ifdef PADDY
+  float lift = max(.035, ray.y * 1.15); // a volcano stands high in the sky: its haze is as dark as the sky up there
+#else
+  const float lift = .035;
+#endif
+  vec3 horizonC = clearSky(normalize(vec3(ray.x, lift, 1.))); horizonC = mix(horizonC, vec3(dot(horizonC, vec3(.2126, .7152, .0722))), smoothstep(.035, .08, lift) * .55); float veil = 1. - (1. - uRain * .9) * (1. - uSnow * .95); 
   // Haze takes the light of the sky that is really there: under cloud it turns grey with it, however bright the sunset in the gaps.
   horizonC = horizonC * vLow.a + vLow.rgb;
 #ifdef RIVER
@@ -370,7 +408,11 @@ void main(){
   horizonC = mix(horizonC, uFogColor, max(uDull, veil));
 #endif
   // Air between here and there: blue Rayleigh veil, haze, valley mist, fog, and the cloud base.
+#ifdef PADDY
+  float d = min(dist, 24000. - 11000. * smoothstep(.06, .01, uKeyLum)), hz = 1.4e-5 + 5.5e-5 * uHaze + 3e-5 * uRain + 2.6e-4 * uSnow; vec3 ext = exp(-d * (uAir + hz));
+#else
   float d = min(dist, 24000.), hz = 1.4e-5 + 5.5e-5 * uHaze + 3e-5 * uRain + 2.6e-4 * uSnow; vec3 ext = exp(-d * (uAir + hz));
+#endif
 #ifdef RIVER
   ext *= 1. - .9 * smoothstep(9000., 26000., dist);
 #endif
@@ -384,15 +426,30 @@ void main(){
   float gap = max(0., 1. - A - water); if (uPuddles.x < .5 && water > .003 && uv.y > uView.z) { water += gap; gap = 0.; }
   vec3 c = land * min(1., (1. - water) / max(A, .001)) + sky * gap;
   if (water > .003) {
-    float below = max(uv.y - uView.z, 1e-4); vec3 wd = normalize(vec3(ray.x, -below * 2. * uView.x / uView.y, 1.)); float raised = (P.y < uPuddles.w * .5 ? uPuddles.w : uPuddles.z * step(uPuddles.z * .5, P.y)) * uPuddles.x, wt = (uView.w - raised) / -wd.y; vec2 wp = wd.xz * wt; float foot = wt * uTexel.y * 1.2 / max(-wd.y, .01) * .25, rough;
-#ifdef RIVER
+    float below = max(uv.y - uView.z, 1e-4); vec3 wd = normalize(vec3(ray.x, -below * 2. * uView.x / uView.y, 1.)); float raised = 
+#ifdef PADDY
+      (round(texelFetch(uWater, ivec2(uv * vec2(textureSize(uWater, 0))), 0).g * 16.) - 12.) * FIELD, 
+#else
+      (P.y < uPuddles.w * .5 ? uPuddles.w : uPuddles.z * step(uPuddles.z * .5, P.y)) * uPuddles.x, 
+#endif
+      wt = (uView.w - raised) / -wd.y; vec2 wp = wd.xz * wt; float foot = wt * uTexel.y * 1.2 / max(-wd.y, .01) * .25, rough;
+#ifdef SEA
+    wt = seaT; wp = dir.xz * wt; wd = dir; float shoal = shoalOf(seaM), foam = 0.; vec2 s = chop(wp, foot, rough);
+    { float e = max(.35, foot * 1.5), g, a; vec4 m; float k = smoothstep(9., 2., foot), h0 = seaT < 190. ? seaH : seaAt(wp, seaM, seaG, seaA); // how the swell itself leans
+      if (k > .01) { vec2 tilt_ = vec2(seaAt(wp + vec2(e, 0.), m, g, a) - h0, seaAt(wp + vec2(0., e), m, g, a) - h0) / e; s -= clamp(tilt_, -1.1, 1.1) * k; }
+      float age = (seaG < 0. ? seaG + 1. : seaG) * PERIOD, size = clamp(seaA / 1.1, .25, 1.4), zone = smoothstep(15., .5, seaM.g) * seaM.b; vec2 fp = wp - uSwellDir.xy * seaA * 1.6 * sin(seaG * 6.2832);
+      float much = zone * size * (.20 + .80 * exp(-age / 2.7)) + smoothstep(3.2, .2, seaM.g) * (.32 + .3 * seaM.b) * (.5 + .5 * uSwellAmp);
+      much = max(much, shoal * size * 1.25 * smoothstep(-.085, -.02, seaG) * smoothstep(.10, .015, seaG)); // the roller itself
+      float caps = smoothstep(.60 - .13 * uWind, .74 - .10 * uWind, texture(uNoise, vec3((wp * vec2(1., .55) - vec2(uWindDir, -.5) * t * 1.1) / 63., .3 + t * .006)).b * .62 + texture(uNoise, vec3(wp * vec2(1., .6) / 19. - t * .012, .7)).b * .38 + .10 * exp(-seaG * seaG * 60.)) * smoothstep(.22, .65, uWind);
+      much = max(much, caps * .85); if (much > .02) foam = lace(fp, clamp(much, 0., .97), foot); }
+#elif defined(RIVER)
     vec2 s = swell(wp, foot, rough);
 #else
     vec2 s = slope(wp, foot, rough);
 #endif
     rough += .010 * step(.001, film);
     vec3 n = normalize(vec3(s.x, 1., s.y)); float fr = .02 + .98 * pow(1. - clamp(dot(n, -wd), 0., 1.), 5.); fr = mix(fr, .7, smoothstep(.9, 1., 1. + wd.y) * .15);
-#ifdef RIVER
+#if defined(RIVER) || defined(SEA)
     // Seen this flat, only the sides of waves that lean towards us show: they mirror sky from higher up, and less of it.
     float lean = sqrt(rough) * .7 + .015 + .03 * uWind; fr = .02 + .98 * pow(1. - clamp(dot(n, -wd) + lean * 1.1, 0., 1.), 5.);
 #else
@@ -409,7 +466,11 @@ void main(){
 #ifdef GARDEN
       q.y = min(q.y, uView.z - (uv.y - uView.z) * .97); // from this high, whatever stands on the far shore begins just here
 #endif
-      q.y = min(q.y, uView.z - uFoot); q = clamp(q, vec2(.002), vec2(.998)); vec2 md = texture(uMDepth, q).rg; float ma = md.g; vec3 rl = texture(uMDirect, q).rgb + texture(uMAmbient, q).rgb * (1. + STARLIT * uNight * smoothstep(500., 1000., 2. * pow(15000., md.r)));
+      q.y = min(q.y, uView.z - uFoot); q = clamp(q, vec2(.002), vec2(.998)); vec2 md = texture(uMDepth, q).rg; float ma = md.g;
+#ifdef SEA
+      ma *= smoothstep(22., 3., seaM.g) * smoothstep(.45, .12, length(s)) * .9; // on a sea like this only the foot of a rock finds its reflection
+#endif
+      vec3 rl = texture(uMDirect, q).rgb + texture(uMAmbient, q).rgb * (1. + STARLIT * uNight * smoothstep(500., 1000., 2. * pow(15000., md.r)));
       // What the water mirrors sits behind its own stretch of air, whatever the lakebed under this pixel is doing.
       float dR = min(2. * pow(15000., md.r), 24000.), hR = max(dR * (uView.z - q.y) * 2. * uView.x / uView.y, .5), fR = uFog * uFog * .02 + uFog * 1.4e-3 + uRain * 3.5e-5;
       vec3 eR = exp(-dR * (uAir + hz)); float rk = exp(-uMist * 3.6e-4 * dR * (1. - exp(-hR / 60.)) / (hR / 60.) * smoothstep(60., 900., dR) * .9 - dR * fR);
@@ -430,8 +491,15 @@ void main(){
 #ifdef RIVER
     body = (uFogColor * .8 + uKey * .1) * vec3(.040, .085, .105);
 #endif
+#ifdef SEA
+    float thin = smoothstep(.25, 1.1, seaH + .3 * uSwellAmp) * smoothstep(-.14, .0, seaG) * smoothstep(.16, .0, seaG) * (.35 + .65 * shoal); // light comes through a crest just before it falls
+    if (seaT < 190. && under_ > 0. && dist < 400.) depth = under_; body = (uFogColor * .62 + uKey * .14 * sh) * (vec3(.016, .050, .058) + vec3(.012, .075, .062) * thin + vec3(.03, .05, .048) * smoothstep(18., 2., seaM.g) * seaM.b); tr = exp(-depth * vec3(1.1, .55, .50));
+#endif
 #ifdef CANAL
     // Silt and leaf mould: green-brown, and nothing to be seen below a hand's depth.
+#ifdef PADDY
+    depth = .30;
+#endif
     tr = exp(-depth * vec3(2.6, 2.2, 3.4)); body = (uFogColor * .5 + uKey * .14 * sh) * vec3(.046, .058, .024);
 #endif
     vec3 under = bed * tr * .8 + body * (1. - tr);
@@ -439,8 +507,12 @@ void main(){
     vec4 fish = uKoiUp > .01 ? carp(wp + s * .10, foot) : vec4(0.); under = mix(under, fish.rgb * exp(-vec3(.62, .26, .21) * .45) * (uFogColor * .42 + uKey * .10 * sh + texture(uGlow, uv).rgb * uGlowAmt * .5), fish.a * uKoiUp * .92);
 #endif
     vec3 wc = mix(under, rc, clamp(fr, 0., 1.));
+#ifdef SEA
+    { float a = texture(uNoise, vec3(wp / 2.3, .2 + t * .05)).a, b = texture(uNoise, vec3(wp / 6.1 + .4, .6)).b, rise = clamp(dot(s, normalize(uKeyDir.xz + vec2(1e-3))) * -1.2, -1., 1.); // froth is lumpy: lit on one side, blue-grey in its hollows
+      float bump_ = mix(1., .52 + .55 * smoothstep(.25, .75, a * .55 + b * .6 - .08), smoothstep(.35, .08, foot)); wc = mix(wc, foamC * mix(vec3(.78, .87, .95), vec3(1.), bump_) * bump_ * (1. + .26 * rise - .22 * clamp(s.y, 0., 1.)), foam * (.72 + .24 * bump_)); }
+#endif
     float wk = exp(-(uFog * uFog * .02 + uFog * 1.4e-3) * wt - uMist * 3.6e-4 * min(wt, 3000.) * smoothstep(60., 900., wt)); wc = mix(uDeck.x > 0. ? airC : uFogColor, wc, wk);
-#ifdef RIVER
+#if defined(RIVER) || defined(SEA)
     wc = mix(airC, wc, exp(-min(wt, 24000.) * (uAir + hz)));
 #endif
     c += wc * water;
@@ -448,6 +520,9 @@ void main(){
   // Chimney smoke, or the steam of hot drinks.
   if (uSmoke > .01 && uChimney.z > 0.) { float a = plume(uv, uChimney.xy); if (uMug2.x > 0.) a = max(a, plume(uv, uMug2)); c = mix(c, uFogColor * .85 + uKey * .14, a); }
   vec3 g = texture(uGlow, uv).rgb; c += g * g * 2. * uGlowAmt;
+#ifdef SEA
+  if (uBeam.y > .001) c += beams(dir, uv.y > uView.z && water > .5 ? seaT : dist, max(A, water), uv);
+#endif
   // Lens glare while the sun or moon is actually visible.
   if (vGlare.x > .001) { float a = length((uv - vSunAt) * vec2(uView.y, 1.)); c += uSunColor * vGlare.x * (.2 * exp(-a * 9.) + .045 * exp(-a * 2.8)); }
   float lm = dot(c, vec3(.2126, .7152, .0722)); c = mix(c, lm * vec3(.9, 1., 1.2), uNight * .42 * exp(-lm * uExposure * 5.)); // eyes lose colour in the dark, lamps keep theirs
@@ -485,6 +560,42 @@ export const COMPOSE_GARDEN = COMPOSE.replace('#version 300 es\n', '#version 300
 export const COMPOSE_POND = COMPOSE_GARDEN.replace('#define GARDEN\n', '#define GARDEN\n#define POND\n')
 
 export const COMPOSE_CANAL = COMPOSE.replace('#version 300 es\n', '#version 300 es\n#define CANAL\n')
+/** Flooded fields on a hillside: each lies a whole number of steps above or below the nearest, and mirrors from its own height. */
+export const COMPOSE_PADDY = (step: number) => COMPOSE_CANAL.replace('#define CANAL\n', `#define CANAL\n#define PADDY\n#define FIELD ${step.toFixed(3)}\n`)
+const SEA = `
+#ifdef SEA
+float shoalOf(vec4 m){ return smoothstep(13., 1.5, m.g) * m.b; }
+float seaAt(vec2 p, out vec4 m, out float g, out float amp){
+  float n; m = chart(p); g = crest(p, m.r, amp, n); float near = shoalOf(m); amp *= mix(.35, 1., m.b) * (1. + .75 * near);
+  float w = g < 0. ? mix(.17, .060, near) : mix(.20, .15, near), h = amp * exp(-g * g / (w * w)); // steep in front, long behind
+  h += amp * .55 * smoothstep(1.2, -1.2, m.g) * exp(-max(g, 0.) * 9.) * smoothstep(-.06, .0, g); // it piles up where it cannot go on
+  return min(h - .30 * uSwellAmp, 3.2);
+}
+// Wind waves on the backs of the swell, and cat's paws where gusts touch down.
+vec2 chop(vec2 p, float foot, out float rough){
+  float t = uTime; vec2 w = vec2(uWindDir * .8, -.6), s = vec2(0.); float paw = smoothstep(.36, .60, texture(uNoise, vec3((p * vec2(1., .42) - w * t * 1.6) / 760., .5 + t * .0006)).b * .65 + texture(uNoise, vec3((p * vec2(1., .5) - w * t * 2.2) / 190., .2 + t * .0012)).b * .35);
+  float amp = (.075 + .17 * uWind) * mix(.45, 1.35, paw); rough = .0004;
+  for (int i = 0; i < 6; i++) { float L = i == 0 ? 31. : i == 1 ? 14. : i == 2 ? 6.1 : i == 3 ? 2.7 : i == 4 ? 1.2 : .5, k = smoothstep(.75, .14, foot / L); if (k < .01) { rough += amp * amp * .05; continue; } vec2 q = p * vec2(.72, 1.) / (L * 4.) - w * t * (.035 + .02 * float(i)) / sqrt(L); float z = t * .022 / sqrt(L) + float(i) * .19;
+    vec2 g = vec2(texture(uNoise, vec3(q, z)).b, texture(uNoise, vec3(q + .43, z + .3)).b) - .5; s += g * amp * k * (i == 0 ? .55 : i == 1 ? .9 : 1.2); rough += amp * amp * (1. - k) * .05; }
+  rough += uRain * .0012; return s;
+}
+// Lace: foam tears open into cells as it ages. The second number is how much of it is left, 0..1.
+float lace(vec2 p, float much, float foot){
+  p += 1.5 * (vec2(texture(uNoise, vec3(p / 9., .15)).b, texture(uNoise, vec3(p / 9. + .4, .65)).b) - .5); float a = texture(uNoise, vec3(p / 13., uTime * .006)).a, b = texture(uNoise, vec3(p / 5.1 + .3, .4 + uTime * .010)).a, c = texture(uNoise, vec3(p / 3.1, .8)).b;
+  float v = 1. - (a * .50 + b * .32 + (1. - c) * .18); v = clamp((v - .28) * 2.3, 0., 1.); float soft = .10 + .5 * smoothstep(.05, .6, foot); return smoothstep(1. - much, 1. - much + soft + .22 * much, v) * smoothstep(0., .12, much);
+}
+uniform vec4 uBeam, uLampAt; // turn, strength, air, sine of the dip; where the lamp stands
+vec3 beams(vec3 dir, float dist, float solid, vec2 uv){
+  vec3 L = uLampAt.xyz; float I = 0., r = length(L), face = -1.; vec3 back = -L / r; if (dist > r - 7. && dist < r + 40.) dist = r; // the tower itself: one clean distance for all of it
+  for (int i = 0; i < 4; i++) { float a = uBeam.x + float(i) * 1.5707963; vec3 B = vec3(sin(a), uBeam.w, cos(a)); float b = dot(dir, B), d = -dot(dir, L), e = -dot(B, L), q = max(1. - b * b, .0012), s = (e - b * d) / q, t = (b * e - d) / q; face = max(face, dot(B, back));
+    if (s > 0. && t > 0.) { vec3 v = L + B * s - dir * t; float w = .55 + .020 * s; I += exp(-dot(v, v) / (2. * w * w)) / (w * sqrt(q)) * exp(-s * (.0012 + .012 * uBeam.z)) * smoothstep(.2, 1.3, s) * (.55 + 1.5 * smoothstep(.2, -1., b)) * mix(1., smoothstep(-4., 8., dist - t), solid); } }
+  vec2 at = vec2(.5 + L.x / L.z / (2. * uView.x), uView.z - L.y / L.z * uView.y / (2. * uView.x)); float o_ = length((uv - at) * vec2(uView.y, 1.)), f = smoothstep(.965, 1., face);
+  return vec3(1., .87, .66) * uBeam.y * (I * (.10 + 1.1 * uBeam.z) + (.03 + f * f) * (.9 * exp(-o_ * 170.) + .10 * exp(-o_ * 26.) + .022 * exp(-o_ * 6.)) * 5.);
+}
+#endif
+`
+/** An open sea breaking on rocks, and a lighthouse. */
+export const COMPOSE_SEA = COMPOSE.replace('#version 300 es\n', '#version 300 es\n#define SEA\n').replace('/*SEA*/', SWELL + SEA)
 export const COMPOSE_WET = COMPOSE_RIVER.replace('#define RIVER\n', '#define RIVER\n#define WET_DECK\n')
 
 /** An oil flame: a small bright leaf of light with a dark foot, in a wide soft glow. */
@@ -530,6 +641,27 @@ void main(){
   float when = q.y * clock.x - uTime, n = texture(uNoise, vec3(when * 2.1 + clock.y, clock.y * .37, .2)).b, m = texture(uNoise, vec3(when * 7.3 + clock.y, clock.y * .61, .7)).b; // the same drop all the way down
   float wide = mix(.42, .95, smoothstep(.35, .65, m)) * mix(1., .75, q.y), bead = mix(1., smoothstep(.40, .58, n * .5 + m * .5), smoothstep(.15, .8, q.y)), body = smoothstep(wide, wide * .35, abs(q.x + (n - .5) * .9 * q.y)) * bead;
   vec3 lit = uAmb * (.55 + .9 * m) + uSunlit * (.25 + 2.2 * pow(m, 4.) * 4.) + uLit; o = vec4(tone(mix(uFogColor, lit, uKeep) * uExposure), body * .62 * uFlow);
+}`
+
+/** Spray: each puff leaves the rock when its crest arrives, and falls back where the wind takes it. */
+export const SPRAY_VERT = `#version 300 es
+precision highp float; precision highp sampler3D;
+#define texture(map, at) textureLod(map, at, 0.)
+layout(location=0) in vec4 a; layout(location=1) in vec2 nrm; uniform sampler3D uNoise; uniform float uTime, uWind, uWindDir; uniform vec4 uCrop, uView; out vec2 q; flat out vec4 k;
+` + SWELL + `float h1(float n){ return fract(sin(n * 12.9898) * 43758.5453); }
+void main(){
+  int c = gl_VertexID % 6, puff = gl_VertexID / 6; vec2 side = vec2(c == 1 || c == 2 || c == 4 ? 1. : -1., c == 2 || c == 4 || c == 5 ? 1. : -1.); float id = float(gl_InstanceID) * 31. + float(puff), amp, n, g = crest(a.xy, a.z, amp, n); if (g < 0.) { amp = 0.; g = 9.; }
+  float r1 = h1(id + n * 7.1), r2 = h1(id * 1.7 + n * 3.3 + 5.), r3 = h1(id * 2.3 + n + 9.), age = g * PERIOD - r2 * .32, punch = amp * (.55 + .9 * a.w), high = max(punch - .28, 0.) * 2.9 * (.25 + .75 * r1 * r1 + .25 * r1), up = sqrt(19.6 * high), life = 2. * up / 9.8 + .25;
+  vec3 p = vec3(a.x, .15 + up * age - 4.9 * age * age * .92, a.y); vec2 out_ = nrm * (.4 + 2.2 * r3) * sqrt(punch) + vec2(nrm.y, -nrm.x) * (r2 - .5) * 2.6 - uSwellDir.xy * -1.1 + vec2(uWindDir, -.35) * uWind * 5. * (.3 + age); p.xz += out_ * age + vec2(-nrm.y, nrm.x) * (r1 - .5) * 1.6;
+  float f = age / max(life, .1), on = step(0., age) * step(f, 1.) * step(.02, high), size = (.22 + .42 * r3 + .75 * f) * (.55 + .5 * sqrt(high)), fall = up - 9. * age; vec2 way = normalize(vec2(out_.x * .8, abs(fall) + .6)), wide = vec2(way.y, -way.x); float long_ = 1. + .9 * clamp(abs(fall) / 6., 0., 1.); vec2 at = wide * side.x * size * .8 + way * side.y * size * long_; p.x += at.x; p.y += at.y; // flung water is drawn out along its flight
+  vec2 uv = vec2(.5 + p.x / p.z / (2. * uView.x), uView.z - (p.y - uView.w) / p.z * uView.y / (2. * uView.x)); vec2 s = (uv - uCrop.xy) / uCrop.zw; q = side; k = vec4(r1 * 7. + r3, (1. - f) * (1. - f * .4) * smoothstep(0., .08, f) * clamp(high * .9, .2, 1.), length(p - vec3(0., uView.w, 0.)), f);
+  gl_Position = on > .5 ? vec4(s.x * 2. - 1., 1. - s.y * 2., 0., 1.) : vec4(2., 2., 2., 1.);
+}`
+export const SPRAY_FRAG = HEAD + `in vec2 q; flat in vec4 k; uniform sampler3D uNoise; uniform sampler2D uDepth; uniform vec2 uRes; uniform vec4 uCrop; uniform vec3 uFogColor, uKey; uniform float uExposure, uTime; out vec4 o;` + TONE + `
+void main(){
+  float r = length(q); if (r > 1.) discard; float n = texture(uNoise, vec3(q * .16 + k.x, k.x * .31)).b, m = texture(uNoise, vec3(q * .55 + k.x * 1.7, k.x * .7 + k.w * .2)).b, d = texture(uNoise, vec3(q * 1.9 + k.x * 2.3, k.x)).g;
+  float e = texture(uNoise, vec3(q.x * 1.25 + k.x * 3.1, q.y * .5 - k.w * .35, k.x * .9)).b, body = smoothstep(.40 + .26 * r + .20 * k.w, .66 + .14 * r, n * .30 + m * .32 + e * .38 + .14 * (1. - r)), drops = smoothstep(.60, .74, d) * smoothstep(1., .3, r) * (.5 + .5 * k.w); vec2 uv = uCrop.xy + vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRes * uCrop.zw; float there = 2. * pow(15000., texture(uDepth, uv).r);
+  float a = clamp(body + drops, 0., 1.) * smoothstep(1., .55, r) * k.y * smoothstep(-.06, .0, there / k.z - 1.) ; o = vec4(tone((uFogColor * .82 + uKey * .34) * uExposure), a * .78);
 }`
 
 /** Petals or leaves on the air: small turning shapes, lit like everything else in the picture. */

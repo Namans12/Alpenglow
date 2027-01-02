@@ -62,6 +62,10 @@ export interface StageScene {
   deck?: number
   /** Sitting in the bow of a boat on a silty canal: how far below the eye its deck lies, metres. Rain leaves a shine on the planks. */
   boat?: number
+  /** Flooded terraces: the height of one step between them, metres. `boat` is then the eye above the paving. */
+  paddies?: number
+  /** An open sea that breaks on the rocks, with a lighthouse: sea.bin and meta.json say how the swell comes in and where the lamp stands. */
+  sea?: boolean
   /** Has a running fountain (its water is in meta.json) on a paved terrace this far below the eye, metres. */
   fountain?: number
   /** We stand under the roof of a house beside a pond: how far the house turns from the view, radians, metres to the drip line beside us and to the end of the eaves ahead. */
@@ -157,7 +161,19 @@ export const KERALA_BACKWATERS: StageScene = {
   horizon: 0.57, eyeHeight: 2.3, focusX: 0.42, chimney: null, air: 1.1, shore: undefined, rooms: true, daylight: 1.3, boat: 1.25, mugs: [[0.1562, 0.8176], [0, 0]],
   home: { name: 'Alappuzha, Kerala', latitude: 9.498, longitude: 76.339, zone: 'Asia/Kolkata', months: [26, 29] }, ground: 'never', fireflies: false,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS]
+/** An invented village in the hills north of Ubud, with Mount Agung behind. */
+export const BALI_TERRACES: StageScene = {
+  ...LAKE_CABIN, id: 'bali-terraces', label: 'Bali terraces', dir: '/stage/bali-terraces',
+  hfov: 64, horizon: 0.46, eyeHeight: 4.5, focusX: 0.5, chimney: null, air: 1.1, shore: undefined, clock: 'right', daylight: 1.3, boat: 1.6, paddies: 0.7, mugs: [[0.1416, 0.654], [0, 0]],
+  home: { name: 'Tegallalang, Bali', latitude: -8.433, longitude: 115.279, zone: 'Asia/Makassar', months: [25, 27] }, ground: 'never', fireflies: true,
+}
+/** An invented light on a coast like that of Galloway. */
+export const LIGHTHOUSE: StageScene = {
+  ...LAKE_CABIN, id: 'lighthouse-headland', label: 'Lighthouse', dir: '/stage/lighthouse-headland',
+  hfov: 64, horizon: 0.39, eyeHeight: 16, focusX: 0.47, chimney: null, air: 1, shore: undefined, clock: 'right', rooms: true, daylight: 1.25, sea: true,
+  home: { name: 'Mull of Galloway, Scotland', latitude: 54.635, longitude: -4.857, zone: 'Europe/London', months: [5, 15] }, ground: 'follow', fireflies: false,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS, BALI_TERRACES, LIGHTHOUSE]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */

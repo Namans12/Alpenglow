@@ -1,15 +1,15 @@
 import type { StageScene, LayerWeight } from './scenes'
 import type { StageState } from './drive'
 import type { Atmosphere } from './atmosphere'
-import { flagFlight, hazeGrey, luminance } from './drive'
+import { flagFlight, hazeGrey, luminance, swellHeight } from './drive'
 import { cityGlow, SKY_H, SKY_W } from './atmosphere'
-import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_CANAL, COMPOSE_GARDEN, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, RELIGHT, VERT } from './shaders'
+import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_CANAL, COMPOSE_GARDEN, COMPOSE_PADDY, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_SEA, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, RELIGHT, SPRAY_FRAG, SPRAY_VERT, VERT } from './shaders'
 import { KOI, koiAt } from './koi'
 
 type GL = WebGL2RenderingContext
 type Uniform = number | readonly number[]
 interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture[]; w: number; h: number }
-interface Meta { sunScale: number; skyScale: number; lampScale: number; flames?: [x: number, y: number, size: number][]; flag?: [x: number, y: number, height: number, length: number]; fountain?: { falls: number[][]; pools: [x: number, y: number, radius: number, eye: number][] } }
+interface Meta { sea?: { box: number[]; size: [number, number]; dir: [number, number]; speed: number; strikes: number[][]; lamp: [number, number, number] }; sunScale: number; skyScale: number; lampScale: number; flames?: [x: number, y: number, size: number][]; flag?: [x: number, y: number, height: number, length: number]; fountain?: { falls: number[][]; pools: [x: number, y: number, radius: number, eye: number][] } }
 export interface Frame { state: StageState & { atmosphere: Atmosphere }; version: number }
 export interface StageStats { frames: number; cpuMs: number; textureMB: number }
 
@@ -101,6 +101,8 @@ export class StageRenderer {
   private petals = new Float32Array(PETALS * 8)
   private flyBuffer!: WebGLBuffer
   private fallBuffer: WebGLBuffer | null = null
+  private spray: Program | null = null
+  private sprayBuffer: WebGLBuffer | null = null
   private scale = 1
   private slow = 0
   private dead = false
@@ -119,8 +121,9 @@ export class StageRenderer {
     const need = Math.max(window.innerWidth, window.innerHeight * scene.aspect) * Math.min(window.devicePixelRatio || 1, 1.5)
     const w = need <= 1500 ? 1600 : need <= 2050 ? 2048 : 2560
     this.size = { w, h: Math.round(w / scene.aspect) }
-    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : scene.boat ? COMPOSE_CANAL : COMPOSE)
+    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : scene.sea ? COMPOSE_SEA : scene.paddies ? COMPOSE_PADDY(scene.paddies) : scene.boat ? COMPOSE_CANAL : COMPOSE)
     this.programs = { noise: new Program(gl, VERT, NOISE), pair: new Program(gl, VERT, PAIR), clouds: new Program(gl, VERT, CLOUDS), aurora: new Program(gl, VERT, AURORA), relight: new Program(gl, VERT, RELIGHT), compose, wet: scene.deck ? new Program(gl, COMPOSE_VERT, COMPOSE_WET) : compose, flies: new Program(gl, FIREFLY_VERT, FIREFLY_FRAG), petals: new Program(gl, PETAL_VERT, PETAL_FRAG), flames: new Program(gl, FIREFLY_VERT, FLAME_FRAG), flag: new Program(gl, FLAG_VERT, FLAG_FRAG), falls: new Program(gl, FALL_VERT, FALL_FRAG) }
+    if (scene.sea) this.spray = new Program(gl, SPRAY_VERT, SPRAY_FRAG)
     gl.bindVertexArray(gl.createVertexArray())
     this.makeNoise(96)
     this.skyTex = this.newTexture()
@@ -136,10 +139,12 @@ export class StageRenderer {
   async start() {
     try {
       this.meta = await (await fetch(`${this.scene.dir}/meta.json`)).json() as Meta
+      if (this.scene.sea && this.meta.sea) await this.loadSwell(this.meta.sea)
       await Promise.all([this.load('moon'), ...this.fixed(FIXED).map(n => this.load(n)), ...this.fixed(FIXED_MIRROR).map(n => this.load(`mirror_${n}`))])
     } catch (e) { if (!this.dead) this.onError?.(e as Error); return }
     if (this.dead) return
-    this.pairMirror()
+    this.pairUp('mirror_depth', 'mirror_alpha', 0.5)
+    if (this.scene.sea || this.scene.paddies) this.pairUp('water', 'surf', 1)
     const tick = (now: number) => {
       if (this.dead) return
       this.raf = requestAnimationFrame(tick)
@@ -154,8 +159,17 @@ export class StageRenderer {
 
   /** The layers this scene always needs. */
   private fixed(names: string[]) {
-    const { ground, rooms, flames } = this.scene
-    return [...names.filter(n => n !== 'snow' || ground !== 'never'), ...(rooms ? ['windows'] : []), ...(flames ? ['flames'] : [])]
+    const { ground, rooms, flames, sea, paddies } = this.scene
+    return [...names.filter(n => n !== 'snow' || ground !== 'never'), ...(rooms ? ['windows'] : []), ...(flames ? ['flames'] : []), ...((sea || paddies) && names === FIXED ? ['surf'] : [])]
+  }
+
+  /** How the swell reaches these rocks: lag, distance, exposure and height, as four half floats a cell. */
+  private async loadSwell(sea: NonNullable<Meta['sea']>) {
+    const res = await fetch(`${this.scene.dir}/sea.bin`)
+    if (!res.ok) throw new Error('Missing stage layer sea')
+    const data = new Uint16Array(await res.arrayBuffer()), [w, h] = sea.size, { gl } = this
+    if (this.dead) return
+    this.tex.set('swell', this.newTexture()); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, data); this.bytes += data.byteLength
   }
 
   set(frame: Frame) { this.frame = frame }
@@ -240,14 +254,14 @@ export class StageRenderer {
     return job
   }
 
-  /** The mirror's depth and coverage, as the red and green of 'mirror_depth'. */
-  private pairMirror() {
-    const { gl } = this, depth = this.tex.get('mirror_depth')!, alpha = this.tex.get('mirror_alpha')!, w = Math.round(this.size.w / 2), h = Math.round(this.size.h / 2)
+  /** Two grey layers as the red and green of one: a shader can read only sixteen pictures. */
+  private pairUp(first: string, second: string, k: number) {
+    const { gl } = this, depth = this.tex.get(first)!, alpha = this.tex.get(second)!, w = Math.round(this.size.w * k), h = Math.round(this.size.h * k)
     const t = this.target(w, h, 1, gl.RG8)
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.viewport(0, 0, w, h)
     this.programs.pair.use({}, { uR: depth, uG: alpha }); gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.deleteFramebuffer(t.fbo); gl.deleteTexture(depth); gl.deleteTexture(alpha)
-    this.tex.delete('mirror_alpha'); this.tex.set('mirror_depth', t.tex[0]); this.bytes -= w * h * 4
+    this.tex.delete(second); this.tex.set(first, t.tex[0]); this.bytes -= w * h * 4
   }
 
   private relight(f: Frame) {
@@ -347,12 +361,14 @@ export class StageRenderer {
       uWind: s.wind, uWindDir: s.windDir, uRain: s.rain, uSnow: s.snow, uSmoke: scene.mugs ? s.steam : s.fireflies > 0.6 ? 0.35 : 0.8, uMug2: scene.mugs?.[1] ?? [0, 0], uDeck: [scene.deck ?? 0, scene.deck ? s.wet : 0], uKeyLum: luminance(s.key), uCA: shift(a.at), uCB: shift(b.at), uMoon: [s.moon.az, s.moon.el, 1 / s.exposure, s.moon.visible], uMoonLit: s.moon.lit, uMoonPose: [s.moon.axis, s.moon.size], uMoonLight: s.moon.light,
       uChimney: scene.chimney ? [scene.chimney.x, scene.chimney.y, scene.chimney.size, 1] : scene.mugs ? [...scene.mugs[0], 0.07, 0.17] : [0, 0, 0, 1], uFogColor: s.fogColor, uAir: airFor(scene, s), uPuddles: [scene.puddles ? 1 : 0, s.wet, scene.terrace ?? 0, scene.sunken ?? 0], uFoot: footOf(scene), uEve: scene.city ? s.lamps * (1 - s.night) * (1 - s.fog) : 0, uKey: s.key, uKeyDir: this.keyDir(s), uDrift: this.drift, uBolt: [this.bolt, 0],
       ...(scene.fountain && this.meta.fountain ? { uSnowLies: s.snowCover, uGarden: [scene.fountain, s.wet, s.flow, s.rain], uBasin0: this.meta.fountain.pools[0], uBasin1: this.meta.fountain.pools[1], uBasin2: this.meta.fountain.pools[2] } : {}),
+      ...(scene.sea && this.meta.sea ? { ...this.swell(s), uBeam: [this.clock * Math.PI * 2 / 30, s.lamps * 0.10 / s.exposure, Math.min(1, 0.12 + 0.35 * s.haze + 1.2 * s.fog + 0.5 * s.rain + 0.5 * s.snow), 0.004], uLampAt: [this.meta.sea.lamp[0], this.meta.sea.lamp[2] - scene.eyeHeight, this.meta.sea.lamp[1], 0] } : {}),
       ...(scene.boat ? { uGarden: [scene.boat, s.wet, 0, s.rain] } : {}),
       ...(scene.eaves ? { uEaves: [Math.cos(scene.eaves.turn), Math.sin(scene.eaves.turn), scene.eaves.side, scene.eaves.end], uKoiUp: s.koi, ...Object.fromEntries(Array.from({ length: KOI }, (_, i) => [`uKoi[${i}]`, koiAt(i, this.clock)])) } : {}),
-    }, { uSky: this.skyTex, uDirect: this.main.tex[0], uAmbientT: this.main.tex[1], uAlpha: T('alpha'), uDepth: T('depth'), uWater: T('water'), uVeg: T('veg'), uMDirect: this.mirror.tex[0], uMAmbient: this.mirror.tex[1], uMDepth: T('mirror_depth'), uCloudA: a.t.tex[0], uCloudB: b.t.tex[0], uGlow: T('glow'), uAurora: this.aurora?.tex[0] ?? this.skyTex, uMoonTex: T('moon') }, this.volume)
+    }, { uSky: this.skyTex, uDirect: this.main.tex[0], uAmbientT: this.main.tex[1], uAlpha: T('alpha'), uDepth: T('depth'), uWater: T('water'), uVeg: T('veg'), uMDirect: this.mirror.tex[0], uMAmbient: this.mirror.tex[1], uMDepth: T('mirror_depth'), uCloudA: a.t.tex[0], uCloudB: b.t.tex[0], uGlow: T('glow'), uAurora: this.aurora?.tex[0] ?? this.skyTex, uMoonTex: T('moon'), ...(scene.sea ? { uSwell: T('swell') } : {}) }, this.volume)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (scene.flag && this.meta.flag) this.drawFlag(s, scene.flag, this.meta.flag, crop, dt * (this.calm ? 0.35 : 1))
     if (s.flow > 0.02 && this.meta.fountain) this.drawFalls(s, this.meta.fountain.falls, crop)
+    if (scene.sea && this.meta.sea) this.drawSpray(s, this.meta.sea.strikes, crop, w, h)
     if (s.fireflies > 0.05) this.drawFlies(s, crop, w, h)
     if (s.flames > 0.01 && this.meta.flames?.length) this.drawFlames(s, this.meta.flames, crop, h)
     if (scene.drift) this.drawPetals(s, scene.drift, crop, h)
@@ -401,6 +417,20 @@ export class StageRenderer {
       uAmb: s.skyFront.map((x, k) => (x + s.skyBack[k]) * 0.42), uSunlit: s.key.map(x => x * 0.5), uLit: [1, 0.62, 0.3].map(x => x * s.lamps * 0.035 / s.exposure) }, {}, this.volume)
     gl.drawArraysInstanced(gl.TRIANGLES, 0, FALL_STEPS * 6, falls.length); gl.disable(gl.BLEND)
     for (const at of [0, 1, 2]) { gl.vertexAttribDivisor(at, 0); gl.disableVertexAttribArray(at) }
+  }
+
+  /** A swell always runs here; wind and storm build it up. */
+  private swell(s: StageState) { const { box, dir, speed } = this.meta.sea!; return { uSwellDir: [dir[0], dir[1], 1 / speed, 0], uSeaBox: box, uSwellAmp: swellHeight(s.wind) } }
+
+  private drawSpray(s: StageState, strikes: number[][], crop: number[], w: number, h: number) {
+    const { gl } = this, stride = 24
+    if (!this.sprayBuffer) { this.sprayBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.sprayBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(strikes.flat()), gl.STATIC_DRAW) }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sprayBuffer)
+    for (const [at, n, off] of [[0, 4, 0], [1, 2, 16]]) { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, n, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(at, 1) }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    this.spray!.use({ ...this.swell(s), uView: this.view(), uCrop: crop, uRes: [w, h], uTime: this.clock, uWind: s.wind, uWindDir: s.windDir, uExposure: s.exposure, uFogColor: s.fogColor, uKey: s.key }, { uDepth: this.tex.get('depth')!, uSwell: this.tex.get('swell')! }, this.volume)
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 16 * 6, strikes.length); gl.disable(gl.BLEND)
+    for (const at of [0, 1]) { gl.vertexAttribDivisor(at, 0); gl.disableVertexAttribArray(at) }
   }
 
   /** Each open flame, wavering in the air and more so in a breeze, with the light it leaves in the eye. */

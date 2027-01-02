@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
-import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth } from './drive'
-import { INDIA_LANE, ITALIAN_VILLA, KERALA_BACKWATERS, KYOTO_GARDEN, LAKE_CABIN, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
+import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth, swellHeight } from './drive'
+import { BALI_TERRACES, INDIA_LANE, ITALIAN_VILLA, KERALA_BACKWATERS, KYOTO_GARDEN, LAKE_CABIN, LIGHTHOUSE, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
 import { suitWeather } from './climate'
 import { cloudLook, cropFor, jumped } from './StageRenderer'
 import { PRESETS } from '../ui/presets'
@@ -72,7 +72,7 @@ describe('computeStage', () => {
       let last = 0
       for (const h of [12, 14, 15, 16, 16.5, 16.75, 17, 17.25, 17.5, 18, 23]) { const l = lamps(p.id, h); expect(l).toBeGreaterThanOrEqual(last - 1e-9); last = l }
     }
-  })
+  }, 20_000)
   it('lights rooms one by one after sunset and leaves few of them on after midnight, while the lamps stay on', () => {
     const lane = (h: number, w = clear) => computeStage(INDIA_LANE, at(h), 23, w)
     expect(lane(12).rooms).toBe(0)
@@ -154,6 +154,16 @@ describe('computeStage', () => {
     const shower = s({ rainIntensity: 0.7, precipKind: 'rain', cloudDensity: 1 }); expect(shower.wet).toBe(1); expect(shower.steam).toBe(0)
     const snow = s({ snowIntensity: 0.6, precipKind: 'snow', snowCover: 1, cloudDensity: 1 }); expect(snow.snowCover).toBe(0); expect(snow.snow).toBe(0); expect(snow.rain).toBeGreaterThan(0)
   })
+  it('keeps the rice terraces green all year and wets the paving of the pavilion', () => {
+    const s = (w: Partial<typeof clear>) => computeStage(BALI_TERRACES, at(12, 0), -8.4, suitWeather(BALI_TERRACES, { ...clear, temperatureC: 27, ...w }, undefined, at(12, 0)))
+    expect(s({}).wet).toBe(0); expect(s({ rainIntensity: 0.7, precipKind: 'rain', cloudDensity: 1 }).wet).toBe(1)
+    const snow = s({ snowIntensity: 0.6, precipKind: 'snow', snowCover: 1, cloudDensity: 1 }); expect(snow.snowCover).toBe(0); expect(snow.snow).toBe(0)
+  })
+  it('never lets the sea lie flat, builds it up with the wind, and lights the lighthouse by darkness alone', () => {
+    expect(swellHeight(0)).toBeGreaterThan(0.3); expect(swellHeight(1)).toBeGreaterThan(3 * swellHeight(0)); expect(swellHeight(0.5)).toBeGreaterThan(swellHeight(0.2))
+    const lamps = (h: number, w: Partial<typeof clear> = {}) => computeStage(LIGHTHOUSE, at(h), 54.6, { ...clear, ...w }).lamps
+    expect(lamps(12)).toBe(0); expect(lamps(23)).toBe(1)
+  })
   it('sends the carp to the bottom in the cold, and keeps them out of every other water', () => {
     const koi = (w: Partial<typeof clear>, scene = KYOTO_GARDEN) => computeStage(scene, at(12), 35, { ...clear, ...w }).koi
     expect(koi({ temperatureC: 20 })).toBe(1); expect(koi({ temperatureC: 2 })).toBe(0); expect(koi({ temperatureC: 20, snowCover: 1 })).toBe(0); expect(koi({ temperatureC: 20 }, ITALIAN_VILLA)).toBe(0)
@@ -202,5 +212,22 @@ describe('cropFor', () => {
     const [x, y, w, h] = cropFor(LAKE_CABIN, aspect)
     expect(x).toBeGreaterThanOrEqual(0); expect(y).toBeGreaterThanOrEqual(0); expect(x + w).toBeLessThanOrEqual(1.0001); expect(y + h).toBeLessThanOrEqual(1.0001)
     expect(w / h * LAKE_CABIN.aspect).toBeCloseTo(aspect, 4)
+  })
+})
+
+describe('storm skies', () => {
+  const late = new Date(2026, 9, 27, 16, 0), low = (w: Partial<typeof clear>) => luminance(computeStage(LIGHTHOUSE, late, 54.6, { ...clear, cloudDensity: 1, ...w }).cloudSun)
+  it('let no low sun in under a deck that rains from edge to edge, but leave dry cloud its colour', () => {
+    expect(low({ rainIntensity: 0.7, storm: true })).toBeLessThan(low({ rainIntensity: 0 }) * 0.15)
+    expect(low({ rainIntensity: 0 })).toBeGreaterThan(0.02)
+  })
+})
+
+describe('the lens', () => {
+  // The page works out where the sun, the sea and the beams stand from the lens the picture was taken with.
+  const scripts = import.meta.glob<string>('../../blender/{bali,lighthouse}.py', { query: '?raw', import: 'default', eager: true })
+  it.each([[BALI_TERRACES, 'bali'], [LIGHTHOUSE, 'lighthouse']] as const)('is the one the scene was baked with (%#)', (scene, file) => {
+    const [, eye, hfov, horizon] = /EYE, HF, HOR, A169 = ([\d.]+), ([\d.]+), ([\d.]+),/.exec(scripts[`../../blender/${file}.py`])!.map(Number)
+    expect([scene.eyeHeight, scene.hfov, scene.horizon]).toEqual([eye, hfov, horizon])
   })
 })

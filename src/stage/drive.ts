@@ -94,6 +94,9 @@ export function auroraActivity(date: Date): number {
   return unit(0.34 + 0.28 * s(47, 1) * s(113, 2) + 0.5 * smooth(0.62, 0.95, s(29, 0.4) * 0.55 + s(171, 4) * 0.45))
 }
 
+/** Height of the swell on an open coast, metres from the mean: it never lies quite flat, and a gale builds it up. */
+export const swellHeight = (wind: number) => 0.42 + 1.15 * unit(wind) ** 1.3
+
 /** How a flag flies in a wind of 0..1: how far it streams from its pole, how hard it shakes, how fast folds run along it. */
 export function flagFlight(wind: number) {
   const w = unit(wind)
@@ -205,7 +208,7 @@ export function computeStage(scene: StageScene, date: Date, latitude: number, in
     clouds: { low: heaps, high, dark, base: mix(2300, 1050, unit(overcast * 0.6 + dark * 0.5)), shadow: smooth(0.12, 0.45, low) * (1 - smooth(0.7, 0.95, low)) * smooth(2, 12, sunEl) },
     // What we see low in the west hangs a few hundred kilometres nearer the sun.
     cirrusSun: scene.city && !useMoon ? mul3(atmosphere.transmittance(9500, Math.sin((sunEl + 1.8) * DEG)), 0.8 * mix(1, 0.2, Math.max(overcast, dark))) : undefined,
-    cloudSun: useMoon ? mul3(key, 1.1) : mul3(sunColor, mix(1, 0.2, Math.max(overcast, dark))),
+    cloudSun: useMoon ? mul3(key, 1.1) : mul3(sunColor, mix(1, 0.2, Math.max(overcast, dark)) * (1 - 0.9 * closed * overcast * (1 - smooth(8, 25, sunEl)))), // no low sun finds its way under a deck that rains from edge to edge
     // Distant rain and fog take the colour of the deck above them, never brighter than it.
     cloudAmbient, fogColor: scene.city ? add(plain(mix3(mul3(skyFront, 1 - 0.3 * dark), mul3(cloudAmbient, 0.74 - 0.36 * dark), overcast), smooth(0, 0.25, fog) * (1 - night) * 0.8), cityGlow(sunEl), 0.75 - 0.25 * overcast) : mix3(mul3(skyFront, 1 - 0.3 * dark), mul3(cloudAmbient, 0.74 - 0.36 * dark), overcast), haze, mist: scene.city ? dawn * 0.1 : dawn, fog, // streets hold no valley mist
     wind, windDir: w.windDirX ?? 1, rain, snow,

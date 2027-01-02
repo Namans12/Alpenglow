@@ -13,7 +13,8 @@ if not lamps:
     for o in S.objects:
         if o.type == 'LIGHT': o.hide_render = True
 if 'pools' in S: a.append('nowater')
-if 'nowater' not in a: import bpy as _; me = bpy.data.meshes.new('water'); me.from_pydata([(-9e3, -10, 0), (9e3, -10, 0), (9e3, 12e3, 0), (-9e3, 12e3, 0)], [], [(0, 1, 2, 3)]); o = bpy.data.objects.new('water', me); S.collection.objects.link(o)
+if 'watersheets' in S.objects: me = S.objects['watersheets'].data; S.objects['watersheets'].hide_render = False  # many levels instead of one lake
+elif 'nowater' not in a: import bpy as _; me = bpy.data.meshes.new('water'); me.from_pydata([(-9e3, -10, 0), (9e3, -10, 0), (9e3, 12e3, 0), (-9e3, 12e3, 0)], [], [(0, 1, 2, 3)]); o = bpy.data.objects.new('water', me); S.collection.objects.link(o)
 if 'nowater' not in a: m = bpy.data.materials.new('w'); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value = (.01, .025, .03, 1); b.inputs['Roughness'].default_value = .08; me.materials.append(m)
 if 'crop' in a:
     i = a.index('crop'); x0, x1, y0, y1 = map(float, a[i + 1:i + 5]); r = S.render; r.use_border = r.use_crop_to_border = True; r.border_min_x, r.border_max_x, r.border_min_y, r.border_max_y = x0, x1, y0, y1

@@ -12,7 +12,7 @@ if mirror:
     # The lake reflects what a camera mirrored through the waterline sees, once everything below the water is removed.
     cam = S.camera; cam.location.z *= -1; cam.scale = (1, 1, 1)  # same framing, so a point and its reflection sit equally far from the horizon
     for m in bpy.data.materials:
-        if not m.use_nodes: continue
+        if not m.use_nodes or m.get('whole'): continue  # 'whole': lower water, further down a hillside, mirrors this to its foot
         t = m.node_tree; o = next((n for n in t.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output), None)
         if not o or not o.inputs[0].links: continue
         src = o.inputs[0].links[0].from_socket; g = t.nodes.new('ShaderNodeNewGeometry'); x = t.nodes.new('ShaderNodeSeparateXYZ'); k = t.nodes.new('ShaderNodeMath'); k.operation = 'LESS_THAN'; k.inputs[1].default_value = 0.
@@ -65,8 +65,12 @@ GRID = [(4, a) for a in (0, -45, -90, -135, -180, -225)] + [(18, a) for a in (0,
 for el, az in GRID:
     e, a = math.radians(el), math.radians(az) + S.get('turn', 0.); v = Vector((math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e))); so.rotation_quaternion = v.to_track_quat('Z', 'Y'); mode(sunon=True); go(f'sun_{el}_{-az}')
 if not mirror and not pools:  # water coverage: the lake plane emits, everything else holds out
-    me = bpy.data.meshes.new('water'); me.from_pydata([(-3e4, -10, 0), (3e4, -10, 0), (3e4, 4e4, 0), (-3e4, 4e4, 0)], [], [(0, 1, 2, 3)]); o = bpy.data.objects.new('water', me); S.collection.objects.link(o)
-    m = bpy.data.materials.new('w'); m.use_nodes = True; tt = m.node_tree; e = tt.nodes.new('ShaderNodeEmission'); tt.links.new(e.outputs[0], tt.nodes['Material Output'].inputs[0]); me.materials.append(m); mode(); c.use_denoising = False; go('water', 48); me.materials.clear(); bpy.data.objects.remove(o); c.use_denoising = True
+    if 'watersheets' in S.objects: o = S.objects['watersheets']; me = o.data; o.hide_render = False  # flooded fields: a sheet at every level
+    else: me = bpy.data.meshes.new('water'); me.from_pydata([(-3e4, -10, 0), (3e4, -10, 0), (3e4, 4e4, 0), (-3e4, 4e4, 0)], [], [(0, 1, 2, 3)]); o = bpy.data.objects.new('water', me); S.collection.objects.link(o)
+    m = bpy.data.materials.new('w'); m.use_nodes = True; tt = m.node_tree; e = tt.nodes.new('ShaderNodeEmission'); tt.links.new(e.outputs[0], tt.nodes['Material Output'].inputs[0]); me.materials.append(m); mode(); c.use_denoising = False; go('water', 48)
+    if o.name == 'watersheets': # which step each field lies on, counted from 12 below the nearest
+        g_ = tt.nodes.new('ShaderNodeNewGeometry'); x_ = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g_.outputs['Position'], x_.inputs[0]); k_ = tt.nodes.new('ShaderNodeMath'); k_.operation = 'MULTIPLY_ADD'; k_.inputs[1].default_value = 1 / .7 / 16; k_.inputs[2].default_value = 12 / 16; tt.links.new(x_.outputs[2], k_.inputs[0]); tt.links.new(k_.outputs[0], e.inputs['Color']); go('level', 48)
+    me.materials.clear(); bpy.data.objects.remove(o); c.use_denoising = True
 def principled(kinds=('BSDF_PRINCIPLED',)):  # every surface shader, including those inside node groups (grass, flowers, shrubs)
     seen = set()
     for m in bpy.data.materials:
@@ -88,7 +92,7 @@ if 'nosnow' not in S and not os.path.exists(f'{out}/snow.exr'):
             g = tt.nodes.new('ShaderNodeNewGeometry'); x = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Normal'], x.inputs[0]); n = tt.nodes.new('ShaderNodeTexNoise'); n.inputs['Scale'].default_value = .02 if m.name == 'mountain' else 3.; n.inputs['Detail'].default_value = 8; tt.links.new(g.outputs['Position'], n.inputs['Vector'])
             q = tt.nodes.new('ShaderNodeMath'); q.operation = 'MULTIPLY_ADD'; q.inputs[1].default_value = .5; tt.links.new(n.outputs[0], q.inputs[0]); tt.links.new(x.outputs[2], q.inputs[2]); r = tt.nodes.new('ShaderNodeMapRange'); r.interpolation_type = 'SMOOTHSTEP'
             lo = {'mountain': .78, 'ground': .5}.get(m.name, .32 if 'twig' in m.name else .55); r.inputs[1].default_value = lo; r.inputs[2].default_value = lo + .3; tt.links.new(q.outputs[0], r.inputs[0])
-            z = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Position'], z.inputs[0]); dry = tt.nodes.new('ShaderNodeMapRange'); dry.inputs[1].default_value = .0; dry.inputs[2].default_value = .06; tt.links.new(z.outputs[2], dry.inputs[0])
+            z = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Position'], z.inputs[0]); dry = tt.nodes.new('ShaderNodeMapRange'); dry.inputs[1].default_value = S.get('snowline', 0.); dry.inputs[2].default_value = .06 + 1.8 * S.get('snowline', 0.); tt.links.new(z.outputs[2], dry.inputs[0])
             if m.get('tread'):  # a road: wheels have worn two pairs of tracks through the snow, with slush along their edges. Its hollows lie below 0, so height says nothing here
                 def op(kind, a, b_=0., c_=0.):
                     o_ = tt.nodes.new('ShaderNodeMath'); o_.operation = kind
@@ -133,6 +137,9 @@ if not mirror and ('wetdeck' in S or any(m.use_nodes and 'SPRING' in m.node_tree
         else: return None
         return h.outputs[0]
     show(marks); go('marks', 40)
+if 'surf' in S and not mirror:  # the height of every rock near the sea, to a few centimetres: waves climb it
+    def level(m, tt): g = tt.nodes.new('ShaderNodeNewGeometry'); x = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Position'], x.inputs[0]); k = tt.nodes.new('ShaderNodeMapRange'); k.inputs[1].default_value = -4.; k.inputs[2].default_value = 4.; tt.links.new(x.outputs[2], k.inputs[0]); return k.outputs[0]
+    show(level); go('surf', 40)
 if pools and not mirror: 
     def low(m, tt): n = tt.nodes.new('ShaderNodeAttribute'); n.attribute_name = 'pool'; return n.outputs[0]
     show(low); go('pools', 40)

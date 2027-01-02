@@ -11,7 +11,7 @@ def read(f):
         i = [next((k for k, x in enumerate(n) if x.endswith(f'{p}.{c}')), None) for c in cs]; return None if None in i else a[..., i]
     return g
 def save(name, a, q):
-    a = (np.clip(a, 0, 1) * 255 + (.5 if name.endswith('windows') and q == 100 else np.random.default_rng(1).random(a.shape[:2])[..., None] * .999)).astype('u1')
+    a = (np.clip(a, 0, 1) * 255 + (.5 if name.endswith(('windows', 'surf')) and q == 100 else np.random.default_rng(1).random(a.shape[:2])[..., None] * .999)).astype('u1')
     if a.shape[2] == 1: a = np.repeat(a, 3, 2)
     a = np.ascontiguousarray(a); s = oiio.ImageSpec(a.shape[1], a.shape[0], 3, 'uint8'); t = f'{dest}/{name}.png'; o = oiio.ImageBuf(s); o.set_pixels(oiio.ROI(), a); o.write(t); subprocess.run(['magick', t, '-quality', str(q), '-define', 'webp:method=5', '-define', 'webp:use-sharp-yuv=true', *(('-define', 'webp:lossless=true') if q == 100 else ()), f'{dest}/{name}.webp'], check=True); os.remove(t)
 def grade(a, v):
@@ -50,6 +50,22 @@ def view(v):
         n = os.path.basename(f)[:-4]
         if n in ('sky_f', 'veg', 'guide', 'winid', 'marks'): return None
         h = read(f); x = h('Combined', 'RGB')
+        if n == 'level':  # the step of each flooded field, spread over the banks between them so that no pixel mixes two
+            a_ = read(f'{src}/main/water.exr')('Combined', 'RGB')[..., 0]; v_ = np.where(a_ > .25, np.round(x[..., 0] / np.maximum(a_, .25) * 16), -1)
+            for _ in range(40):
+                if not (v_ < 0).any(): break
+                for ax in (0, 1):
+                    for i in (-1, 1): r_ = np.roll(v_, i, ax); v_ = np.where((v_ < 0) & (r_ >= 0), r_, v_)
+            return 'surf', (np.maximum(v_, 12) if (v_ < 0).all() else np.where(v_ < 0, 12, v_))[..., None] / 16, 100
+        if n == 'surf':  # height of the rocks near the sea; a pixel on an edge belongs to one rock or the other, never to a height between them
+            a_ = h('Combined', 'RGBA')[..., 3]; k_ = np.clip(x[..., 0] / np.maximum(a_, .02), 0, 1); bad = a_ < .9
+            lo, hi = np.where(bad, 9., k_), np.where(bad, -9., k_)
+            for ax in (0, 1): lo = np.minimum(lo, np.minimum(np.roll(lo, 1, ax), np.roll(lo, -1, ax))); hi = np.maximum(hi, np.maximum(np.roll(hi, 1, ax), np.roll(hi, -1, ax)))
+            edge = (hi - lo > .06) & (hi > -1); k_ = np.where(edge, np.where(k_ - lo < hi - k_, lo, hi), k_); v_ = np.where(bad & ~edge, -1., k_)
+            for _ in range(6):  # a few pixels out past each edge
+                for ax in (0, 1):
+                    for i in (-1, 1): r_ = np.roll(v_, i, ax); v_ = np.where((v_ < 0) & (r_ >= 0), r_, v_)
+            return n, np.where(v_ < 0, 1., v_)[..., None], 100
         if n == 'pools': return 'water', x[..., :1] * (u[..., 2:] < .1), 92  # how low the stone lies; the page decides how much of it is under water
         if n == 'flames': ref = read(f'{src}/main/flames.exr')('Combined', 'RGB') @ L; return n, np.sqrt((x @ L)[..., None] / np.percentile(ref[ref > .002], 97)), q
         if n == 'windows':  # red: light, green: when this room lights up, blue: how warm its lamp is
@@ -60,6 +76,7 @@ def view(v):
                     for ax in (0, 1): c = np.cumsum(np.pad(a, [(r + 1, r) if k == ax else (0, 0) for k in range(3)], mode='edge'), ax, 'f8'); i = [slice(None)] * 3; j = [slice(None)] * 3; i[ax] = slice(2 * r + 1, None); j[ax] = slice(None, -(2 * r + 1)); a = ((c[tuple(i)] - c[tuple(j)]) / (2 * r + 1)).astype('f4')
                     return a
                 a, d = soft(w[..., :2] * solid), soft(w[..., 2:] * solid); k = (got < .5) & (d > 1e-4); fill = np.where(k, a / np.maximum(d, 1e-4), fill); got = np.where(k, 1., got)
+            if os.path.exists(f'{src}/../sea.json'): fill[..., 1] = np.maximum(fill[..., 1], .5); w[..., 1] = np.maximum(w[..., 1], .5 * w[..., 2])  # a keeper's cottage: no cold tubes
             fill = np.where(solid, w[..., :2] / np.maximum(w[..., 2:], least), fill); fill = fill + (np.array([0, .035], 'f4') * (fill > .2) if city else 0)  # a city's white tubes are a little warmer
             return n, np.concatenate([np.sqrt(np.clip((x @ L)[..., None] / np.percentile(ref[ref > .05], 90), 0, 1)), np.where(got > .5, fill, 1.)], -1), 100 if least < .5 or os.path.exists(f'{src}/../fountain.json') else 93  # colour is stored at half size otherwise, and small windows get lit outlines
         if n == 'water': return n, np.minimum((x[..., :1] - .08) / .88, 1 - u[..., 2:]), 92  # wet-looking hulls and posts mirror a little of the marker light, and petals glow with it; drop both
@@ -101,4 +118,6 @@ fo = f'{src}/../fountain.json'
 if os.path.exists(fo): meta['fountain'] = json.load(open(fo))  # its falling water and its pools
 fg = f'{src}/../flag.json'
 if os.path.exists(fg): meta['flag'] = json.load(open(fg))  # where the flag hangs: x, y, height, length
+sj = f'{src}/../sea.json'
+if os.path.exists(sj): meta['sea'] = json.load(open(sj)); __import__('shutil').copy(f'{src}/../sea.bin', f'{dest}/sea.bin')  # how the swell comes in
 if only != ['mirror']: json.dump(meta, open(f'{dest}/meta.json', 'w')); print('PACKED', meta, sum(os.path.getsize(x) for x in glob.glob(dest + '/*')) / 1e6, 'MB')
