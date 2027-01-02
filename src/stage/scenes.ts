@@ -68,6 +68,10 @@ export interface StageScene {
   boat?: number
   /** Flooded terraces: the height of one step between them, metres. `boat` is then the eye above the paving. */
   paddies?: number
+  /** People passing by: how many there are at the busiest hour. */
+  walkers?: number
+  /** A pool on a terrace high above the sea: how far down the sea lies, metres. `eyeHeight` is above the pool, `boat` above the paving. */
+  caldera?: number
   /** An open sea that breaks on the rocks, with a lighthouse: sea.bin and meta.json say how the swell comes in and where the lamp stands. */
   sea?: boolean
   /** Has a running fountain (its water is in meta.json) on a paved terrace this far below the eye, metres. */
@@ -187,7 +191,22 @@ export const AMSTERDAM_CANAL: StageScene = {
   hfov: 64, horizon: 0.49, eyeHeight: 2.9, focusX: 0.55, chimney: null, air: 1.1, shore: undefined, clock: 'right', rooms: true, daylight: 1.3, boat: 1.75, streetlit: 0.15,
   home: { name: 'Amsterdam', latitude: 52.37, longitude: 4.89, zone: 'Europe/Amsterdam', months: [4, 18] }, ground: 'follow', fireflies: false,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS, BALI_TERRACES, LIGHTHOUSE, AMSTERDAM_CANAL]
+/** An invented monastery in a valley like that of the Spiti, its slopes and river plain grown by simulated erosion. */
+export const MONASTERY: StageScene = {
+  ...LAKE_CABIN, id: 'himalayan-monastery', label: 'Monastery', dir: '/stage/himalayan-monastery',
+  hfov: 64, horizon: 0.5, eyeHeight: 1.75, focusX: 0.62, chimney: null, air: 0.5, shore: undefined, puddles: true, rooms: true, flames: true, prayers: true, daylight: 1.15,
+  home: { name: 'Spiti Valley, Himachal', latitude: 32.3, longitude: 78.01, zone: 'Asia/Kolkata', months: [-10, 15] }, ground: 'follow', fireflies: false,
+}
+/** An invented balcony on a hill over the roofs of the seventh arrondissement, half as far from the tower as such balconies are. */
+export const PARIS_ROOFTOP: StageScene = {
+  ...LAKE_CABIN, id: 'paris-rooftop', label: 'Paris rooftop', dir: '/stage/paris-summer',
+  seasons: { summer: '/stage/paris-summer', winter: '/stage/paris-winter' },
+  // Plane trees leaf out around 15 April and are bare by mid November.
+  calendar: [[1, 'winter'], [105, 'summer'], [319, 'winter']],
+  hfov: 64, horizon: 0.5, eyeHeight: 1.62, focusX: 0.55, chimney: null, air: 1.1, shore: undefined, puddles: true, rooms: true, sparkles: true, daylight: 1.2,
+  home: { name: 'Paris', latitude: 48.86, longitude: 2.3, zone: 'Europe/Paris', months: [3, 18] }, ground: 'follow', fireflies: false,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS, BALI_TERRACES, LIGHTHOUSE, AMSTERDAM_CANAL, MONASTERY, PARIS_ROOFTOP]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */

@@ -51,7 +51,7 @@ def view(v):
         if n in ('sky_f', 'veg', 'guide', 'winid', 'marks'): return None
         h = read(f); x = h('Combined', 'RGB')
         if n == 'level':  # the step of each flooded field, spread over the banks between them so that no pixel mixes two
-            a_ = read(f'{src}/main/water.exr')('Combined', 'RGB')[..., 0]; v_ = np.where(a_ > .25, np.round(x[..., 0] / np.maximum(a_, .25) * 16), -1)
+            a_ = read(f'{src}/main/water.exr')('Combined', 'RGB')[..., 0]; v_ = np.where(a_ > .25, np.clip(np.round(x[..., 0] / np.maximum(a_, .25) * 16), 0, 15), -1)
             for _ in range(40):
                 if not (v_ < 0).any(): break
                 for ax in (0, 1):
@@ -76,7 +76,7 @@ def view(v):
                     for ax in (0, 1): c = np.cumsum(np.pad(a, [(r + 1, r) if k == ax else (0, 0) for k in range(3)], mode='edge'), ax, 'f8'); i = [slice(None)] * 3; j = [slice(None)] * 3; i[ax] = slice(2 * r + 1, None); j[ax] = slice(None, -(2 * r + 1)); a = ((c[tuple(i)] - c[tuple(j)]) / (2 * r + 1)).astype('f4')
                     return a
                 a, d = soft(w[..., :2] * solid), soft(w[..., 2:] * solid); k = (got < .5) & (d > 1e-4); fill = np.where(k, a / np.maximum(d, 1e-4), fill); got = np.where(k, 1., got)
-            if os.path.exists(f'{src}/../sea.json'): fill[..., 1] = np.maximum(fill[..., 1], .5); w[..., 1] = np.maximum(w[..., 1], .5 * w[..., 2])  # a keeper's cottage: no cold tubes
+            if os.path.exists(f'{src}/../sea.json') or os.path.exists(f'{src}/../flags.json'): fill[..., 1] = np.maximum(fill[..., 1], .5); w[..., 1] = np.maximum(w[..., 1], .5 * w[..., 2])  # a keeper's cottage, a monastery: no cold tubes
             fill = np.where(solid, w[..., :2] / np.maximum(w[..., 2:], least), fill); fill = fill + (np.array([0, .035], 'f4') * (fill > .2) if city else 0)  # a city's white tubes are a little warmer
             return n, np.concatenate([np.sqrt(np.clip((x @ L)[..., None] / np.percentile(ref[ref > .05], 90), 0, 1)), np.where(got > .5, fill, 1.)], -1), 100 if least < .5 or os.path.exists(f'{src}/../fountain.json') else 93  # colour is stored at half size otherwise, and small windows get lit outlines
         if n == 'water': return n, np.minimum((x[..., :1] - .08) / .88, 1 - u[..., 2:]), 92  # wet-looking hulls and posts mirror a little of the marker light, and petals glow with it; drop both

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Atmosphere } from './atmosphere'
 import { flySeason, hazeGrey, bearing, computeStage, flagFlight, luminance, stageAzimuth, swellHeight } from './drive'
-import { BALI_TERRACES, INDIA_LANE, ITALIAN_VILLA, KERALA_BACKWATERS, KYOTO_GARDEN, LAKE_CABIN, LIGHTHOUSE, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
+import { BALI_TERRACES, INDIA_LANE, ITALIAN_VILLA, KERALA_BACKWATERS, KYOTO_GARDEN, LAKE_CABIN, LIGHTHOUSE, MONASTERY, PARIS_ROOFTOP, MAPLE_STREET, NEW_YORK, UDAIPUR_LAKE, lightWeights, pictureFor } from './scenes'
 import { suitWeather } from './climate'
 import { cloudLook, cropFor, jumped } from './StageRenderer'
 import { PRESETS } from '../ui/presets'
@@ -225,8 +225,8 @@ describe('storm skies', () => {
 
 describe('the lens', () => {
   // The page works out where the sun, the sea and the beams stand from the lens the picture was taken with.
-  const scripts = import.meta.glob<string>('../../blender/{bali,lighthouse}.py', { query: '?raw', import: 'default', eager: true })
-  it.each([[BALI_TERRACES, 'bali'], [LIGHTHOUSE, 'lighthouse']] as const)('is the one the scene was baked with (%#)', (scene, file) => {
+  const scripts = import.meta.glob<string>('../../blender/{bali,lighthouse,monastery,paris}.py', { query: '?raw', import: 'default', eager: true })
+  it.each([[BALI_TERRACES, 'bali'], [LIGHTHOUSE, 'lighthouse'], [MONASTERY, 'monastery'], [PARIS_ROOFTOP, 'paris']] as const)('is the one the scene was baked with (%#)', (scene, file) => {
     const [, eye, hfov, horizon] = /EYE, HF, HOR, A169 = ([\d.]+), ([\d.]+), ([\d.]+),/.exec(scripts[`../../blender/${file}.py`])!.map(Number)
     expect([scene.eyeHeight, scene.hfov, scene.horizon]).toEqual([eye, hfov, horizon])
   })

@@ -238,7 +238,7 @@ vec2 slope(vec2 p, float foot, out float rough){
   if (uRain > .02 && foot < .12) { float fine = smoothstep(.022, .010, foot); vec2 g = p * (2.3 + 3. * uPuddles.x), id = floor(g); for (int i = 0; i < 2; i++) { vec2 j = id + float(i) * vec2(.0, 1.); vec2 h = hash2(j + floor(t * 1.4 + hash(j) * 9.) * 3.1); float a = fract(t * 1.4 + hash(j) * 9.); vec2 e = g - j - h; float r = length(e); s += normalize(e + 1e-4) * sin((r - a * .8) * 34.) * exp(-abs(r - a * .8) * 11.) * (1. - a) * .16 * mix(1., fine, uPuddles.x) * step(hash(j + .5), uRain * 1.3); } }
   rough += uRain * .0012; return s;
 }
-#ifdef RIVER
+#if defined(RIVER) || defined(CALDERA)
 // A tidal river seen from high up: long low swell, chop on top, and cat's paws where gusts touch down.
 vec2 swell(vec2 p, float foot, out float rough){
   float t = uTime; vec2 w = vec2(uWindDir * .8, -.6), s = vec2(0.); vec2 c = p + 60. * (vec2(texture(uNoise, vec3(p / 1900., .15)).b, texture(uNoise, vec3(p / 1900., .65)).b) - .5);
@@ -302,6 +302,11 @@ vec4 carp(vec2 p, float foot){
 vec2 ringFrom(vec2 p, vec2 c, float t){ vec2 e = p - c; float r = length(e); return e / max(r, .01) * sin(r * 20. - t * 8.) * exp(-r * 4.); }
 #endif
 ${TONE}
+#ifdef CALDERA
+const float MIRRORED = 30000.;
+#else
+const float MIRRORED = 400.;
+#endif
 #ifdef RIVER
 const float SKYFOG = 45.; // fog up here swallows the sky along with the towers
 #else
@@ -312,7 +317,7 @@ void main(){
   float t = uTime, veg = texture(uVeg, uv).r;
   if (veg > .05) { // wind: slow gust fronts bend whole trees, quick flutter moves the needles
     float D = 2. * pow(15000., texture(uDepth, uv).r), near = smoothstep(260., 20., D); 
-#ifdef CANAL
+#if defined(CANAL) && !defined(CALDERA)
     near *= 2.4; // long fronds on tall stems swing much further than twigs
 #endif
     vec2 w = uv * vec2(1.78, 1.);
@@ -444,20 +449,26 @@ void main(){
       much = max(much, caps * .85); if (much > .02) foam = lace(fp, clamp(much, 0., .97), foot); }
 #elif defined(RIVER)
     vec2 s = swell(wp, foot, rough);
+#elif defined(CALDERA)
+    bool open_sea = raised < -1.; vec2 s = open_sea ? swell(wp, foot, rough) : slope(wp, foot, rough); // the sea far below, or the pool beside us
 #else
     vec2 s = slope(wp, foot, rough);
 #endif
     rough += .010 * step(.001, film);
     vec3 n = normalize(vec3(s.x, 1., s.y)); float fr = .02 + .98 * pow(1. - clamp(dot(n, -wd), 0., 1.), 5.); fr = mix(fr, .7, smoothstep(.9, 1., 1. + wd.y) * .15);
-#if defined(RIVER) || defined(SEA)
+#if defined(RIVER) || defined(SEA) || defined(CALDERA)
     // Seen this flat, only the sides of waves that lean towards us show: they mirror sky from higher up, and less of it.
-    float lean = sqrt(rough) * .7 + .015 + .03 * uWind; fr = .02 + .98 * pow(1. - clamp(dot(n, -wd) + lean * 1.1, 0., 1.), 5.);
+    float lean = sqrt(rough) * .7 + .015 + .03 * uWind;
+#ifdef CALDERA
+    if (!open_sea) lean = 0.;
+#endif
+    fr = .02 + .98 * pow(1. - clamp(dot(n, -wd) + lean * 1.1, 0., 1.), 5.);
 #else
     const float lean = 0.;
 #endif
     vec2 r = vec2(uv.x + s.x * .55, 2. * uView.z - uv.y - (s.y * .85) - rough * 2. - lean * .55); 
     // The mirror was baked for the lower level. From a raised one everything stands lower in it, from a sunken one higher, the nearer the more; two steps find how near.
-    if (raised != 0.) { float D = wt + 1., up = r.y; for (int i = 0; i < 3; i++) { r.y = max(up - 2. * raised / D * uView.y / (2. * uView.x), .002); D = clamp(2. * pow(15000., texture(uMDepth, clamp(r, .002, .998)).r), wt, 400.); } r.y = max(up - 2. * raised / D * uView.y / (2. * uView.x), .002); }
+    if (raised != 0.) { float D = wt + 1., up = r.y; for (int i = 0; i < 3; i++) { r.y = max(up - 2. * raised / D * uView.y / (2. * uView.x), .002); D = clamp(2. * pow(15000., texture(uMDepth, clamp(r, .002, .998)).r), min(wt, MIRRORED), MIRRORED); } r.y = max(up - 2. * raised / D * uView.y / (2. * uView.x), .002); }
 #ifdef POND
     float gap = 0.; // how much of what the water mirrors here is open sky: trees this close hide the sun from the pond
 #endif
@@ -467,6 +478,9 @@ void main(){
       q.y = min(q.y, uView.z - (uv.y - uView.z) * .97); // from this high, whatever stands on the far shore begins just here
 #endif
       q.y = min(q.y, uView.z - uFoot); q = clamp(q, vec2(.002), vec2(.998)); vec2 md = texture(uMDepth, q).rg; float ma = md.g;
+#ifdef CALDERA
+      if (open_sea) ma *= smoothstep(300., 900., 2. * pow(15000., md.r)); // the terrace is not in the sea's mirror, the islands are
+#endif
 #ifdef SEA
       ma *= smoothstep(22., 3., seaM.g) * smoothstep(.45, .12, length(s)) * .9; // on a sea like this only the foot of a rock finds its reflection
 #endif
@@ -497,10 +511,18 @@ void main(){
 #endif
 #ifdef CANAL
     // Silt and leaf mould: green-brown, and nothing to be seen below a hand's depth.
-#ifdef PADDY
+#if defined(PADDY) && !defined(CALDERA)
     depth = .30;
 #endif
     tr = exp(-depth * vec3(2.6, 2.2, 3.4)); body = (uFogColor * .5 + uKey * .14 * sh) * vec3(.046, .058, .024);
+#endif
+#ifdef CALDERA
+    if (open_sea) { depth = 60.; body = (uFogColor * .72 + uKey * .10 * sh) * vec3(.012, .046, .092); tr = vec3(0.); } // a kilometre of clear salt water
+    else { // clear water over plaster: what sun there is gathers into a net of light on the floor
+      depth = A > .5 && dist > wt ? min((dist - wt) * .9, 4.) : 1.; vec2 bp = dir.xz * dist, j2 = s * .8; float net = 0.;
+      for (int i = 0; i < 2; i++) { float z = float(i); net += pow(1. - min(1., abs(texture(uNoise, vec3(bp * (.17 + .11 * z) + j2 + vec2(t * .010, -t * .013) * (1. - 2. * z), t * .035 + z * .4)).b - .5) * 7.), 3.); }
+      bed = texture(uDirect, uv).rgb * sh * (.74 + .62 * net) + texture(uAmbientT, uv).rgb; tr = exp(-depth * vec3(.46, .075, .055)); body = (uFogColor * .55 + uKey * .22 * sh) * vec3(.030, .26, .30);
+    }
 #endif
     vec3 under = bed * tr * .8 + body * (1. - tr);
 #ifdef POND
@@ -512,7 +534,7 @@ void main(){
       float bump_ = mix(1., .52 + .55 * smoothstep(.25, .75, a * .55 + b * .6 - .08), smoothstep(.35, .08, foot)); wc = mix(wc, foamC * mix(vec3(.78, .87, .95), vec3(1.), bump_) * bump_ * (1. + .26 * rise - .22 * clamp(s.y, 0., 1.)), foam * (.72 + .24 * bump_)); }
 #endif
     float wk = exp(-(uFog * uFog * .02 + uFog * 1.4e-3) * wt - uMist * 3.6e-4 * min(wt, 3000.) * smoothstep(60., 900., wt)); wc = mix(uDeck.x > 0. ? airC : uFogColor, wc, wk);
-#if defined(RIVER) || defined(SEA)
+#if defined(RIVER) || defined(SEA) || defined(CALDERA)
     wc = mix(airC, wc, exp(-min(wt, 24000.) * (uAir + hz)));
 #endif
     c += wc * water;
@@ -561,6 +583,8 @@ export const COMPOSE_POND = COMPOSE_GARDEN.replace('#define GARDEN\n', '#define 
 
 export const COMPOSE_CANAL = COMPOSE.replace('#version 300 es\n', '#version 300 es\n#define CANAL\n')
 /** Flooded fields on a hillside: each lies a whole number of steps above or below the nearest, and mirrors from its own height. */
+/** A pool on a terrace, and the sea a long way below it: two waters that have nothing in common but the sky. `fall` is the drop between them. */
+export const COMPOSE_CALDERA = (fall: number) => COMPOSE_PADDY(fall / 12).replace('#define PADDY\n', '#define PADDY\n#define CALDERA\n')
 export const COMPOSE_PADDY = (step: number) => COMPOSE_CANAL.replace('#define CANAL\n', `#define CANAL\n#define PADDY\n#define FIELD ${step.toFixed(3)}\n`)
 const SEA = `
 #ifdef SEA
@@ -634,12 +658,34 @@ void main(){ float id = float(gl_VertexID), rate = .9 + 1.3 * h(id + 3.), turn =
   vec2 uv = (a + (vec2(h(id + n), h(id * 2. + n)) - .5) * .003 - uCrop.xy) / uCrop.zw; gl_Position = v > .01 ? vec4(uv.x * 2. - 1., 1. - uv.y * 2., 0., 1.) : vec4(2., 2., 2., 1.); gl_PointSize = uPx; }`
 export const SPARK_FRAG = HEAD + `in float v; uniform float uPower; out vec4 o; void main(){ float r = length(gl_PointCoord - .5) * 2.; o = vec4(vec3(1., .97, .90) * (exp(-r * r * 22.) * 1.5 + exp(-r * 4.5) * .30 * smoothstep(1., .5, r)) * v * uPower, 0.); }`
 
+/** People passing by. Three passes: the soft shadow at their feet, their reflection in a wet street, and themselves. The ground they walk on tells how much light falls on them. */
+export const WALKER_VERT = `#version 300 es
+precision highp float; precision highp int;
+layout(location=0) in vec4 a; layout(location=1) in vec4 b; // where they are, size and whether turned left; cell of the picture, shade, umbrella
+uniform vec4 uCrop, uView; uniform vec2 uCell, uGrid; uniform int uPass; uniform sampler2D uDirect, uAmbientT, uAlbedo; out vec2 q, cell; flat out vec3 lit; flat out vec4 k; out vec2 at; out float away;
+vec2 see(vec3 p){ return vec2(.5 + p.x / (p.y * 2. * uView.x), uView.z + (uView.w - p.z) / (p.y * 2. * uView.x) * uView.y); }
+void main(){
+  int n = gl_VertexID; q = vec2(n == 1 || n == 2 || n == 4, n == 2 || n == 4 || n == 5); cell = (b.xy + vec2(a.w > .5 ? 1. - q.x : q.x, q.y)) / uGrid; k = vec4(a.w > .5 ? -1. : 1., b.z, b.w, a.y);
+  vec3 p = vec3(a.x + (q.x - .5) * uCell.x * a.z, a.y, ((1. - q.y) * uCell.y - .04) * a.z); if (uPass == 0) p = vec3(a.x + (q.x - .5) * 1.1, a.y + (.5 - q.y) * .8, 0.); else if (uPass == 1) p.z = -p.z;
+  vec3 sum = vec3(0.); float w = 0.; // light on the paving round their feet, whatever it comes from
+  for (int i = 0; i < 9; i++) { vec2 g = see(vec3(a.x + (float(i % 3) - 1.) * .7, a.y + (float(i / 3) - 1.) * .8, 0.)); if (g.x < .0 || g.x > 1. || g.y > .995) continue; vec3 al = texture(uAlbedo, g).rgb; al *= al; float f = smoothstep(.02, .06, dot(al, vec3(.33))); sum += f * (texture(uDirect, g).rgb + texture(uAmbientT, g).rgb) / max(al, vec3(.03)); w += f; }
+  lit = sum / max(w, .001); at = see(p); away = length(vec3(p.x, p.y, p.z - uView.w)); vec2 uv = (at - uCrop.xy) / uCrop.zw; gl_Position = vec4(uv.x * 2. - 1., 1. - uv.y * 2., 0., 1.);
+}`
+export const WALKER_FRAG = HEAD + `in vec2 q, cell, at; in float away; flat in vec3 lit; flat in vec4 k; uniform int uPass; uniform sampler2D uFolk, uShape, uDepth; uniform vec3 uFogColor; uniform float uExposure, uAir, uWet; out vec4 o;` + TONE + `
+void main(){
+  float stand = 2. * pow(15000., texture(uDepth, at).r), clear = uPass == 0 ? 1. : smoothstep(-.9, -.3, stand - (uPass == 1 ? min(away, stand) : away)), keep = exp(-away * uAir);
+  if (uPass == 0) { float r = length((q - .5) * 2.); o = vec4(0., 0., 0., .5 * exp(-r * r * 3.) * smoothstep(1., .7, r) * keep * step(k.w - 1.2, stand)); return; }
+  vec4 c = texture(uFolk, cell); vec2 s = texture(uShape, cell).rg * 2. - 1.; s.x *= k.x; float a = c.a * clear; if (a < .01) discard;
+  vec3 col = c.rgb * c.rgb * mix(.75, 1.15, k.y) * lit * (.50 + .30 * s.y + .42 * s.x * s.x); // lamps and sky from above, shop windows from both sides
+  col = tone(mix(uFogColor, col, keep) * uExposure); o = vec4(col, a * (uPass == 1 ? uWet * .34 * q.y * q.y : 1.));
+}`
+
 /** Prayer flags on a line: each cloth hangs from its top edge, lifts with the gust that is passing along the line, and ripples. */
 export const PRAYER_VERTS = 6 * 8 * 6
 export const PRAYER_VERT = `#version 300 es
-layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform vec4 uCrop; uniform float uAspect, uPhase, uLift, uShake, uWay, uTime; out vec2 q; out float fold; flat out vec3 k; // a: the ends of the top edge; b: length, colour, phase, metres away
+layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform vec4 uCrop; uniform float uAspect, uPhase, uLift, uShake, uWay, uTime, uPx; out vec2 q; out float fold; flat out vec3 k; // a: the ends of the top edge; b: length, colour, phase, metres away
 void main(){
-  int c = gl_VertexID / 6, n = gl_VertexID % 6; q = (vec2(c % 6, c / 6) + vec2(n == 1 || n == 2 || n == 4, n == 2 || n == 4 || n == 5)) / vec2(6., 8.); float len = b.x, along = a.x * 9.;
+  int c = gl_VertexID / 6, n = gl_VertexID % 6; q = (vec2(c % 6, c / 6) + vec2(n == 1 || n == 2 || n == 4, n == 2 || n == 4 || n == 5)) / vec2(6., 8.); float len = b.x, along = a.x * 9.; vec2 rim = min(vec2(.8 * uPx) / vec2(length(a.zw - a.xy), len / uAspect), .35); q = mix(-rim, 1. + rim, q); // a pixel of margin all round, for soft edges
   float gust = .5 + .5 * sin(uTime * 1.1 - along * uWay + b.z * .25), lift = clamp(uLift * (.55 + .75 * gust) + .05 * sin(uTime * .9 + b.z), 0., 1.) * 1.25, w = q.y * 5.2 - uPhase - along * 1.5 * uWay + b.z + q.x * 1.7; float deep = q.y * q.y * .5 + q.y * .5;
   vec2 top = mix(a.xy, a.zw, q.x); top.y += len * (.05 * sin(q.x * 3.1416) + uShake * .07 * sin(uTime * 3.1 - along * 2.));                    // the cloth sags between its two stitches, and the line jumps
   vec2 hang = vec2(sin(lift) * .80 * uWay + .05 * sin(b.z * 3.), cos(lift)) * deep, side = vec2(hang.y, -hang.x); hang += side * mix(.03, .11, uShake) * sin(w); hang.x += (q.x - .5) * .10 * q.y * sin(b.z * 5. + uTime * .7) + .04 * sin(w * .7 + q.x * 3.) * q.y;
@@ -649,7 +695,7 @@ void main(){
 export const PRAYER_FRAG = HEAD + `in vec2 q; in float fold; flat in vec3 k; uniform vec3 uAmb, uSunlit, uLit, uFogColor; uniform float uExposure, uAir, uWet; out vec4 o;` + TONE + `
 float h2(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main(){
-  vec2 w = max(fwidth(q), vec2(1e-4)), e = min(q, 1. - q) / w; float edge = clamp(e.x + .3, 0., 1.) * clamp(min(e.y, q.y / w.y + 1.) + .3, 0., 1.);
+  vec2 w = max(fwidth(q), vec2(1e-4)), e = min(q, 1. - q) / max(vec2(length(vec2(dFdx(q.x), dFdy(q.x))), length(vec2(dFdx(q.y), dFdy(q.y)))), vec2(1e-4)); float edge = clamp(e.x + .5, 0., 1.) * clamp(e.y + .5, 0., 1.);
   int i = int(k.x + .5); vec3 c = i == 0 ? vec3(.075, .135, .36) : i == 1 ? vec3(.58, .56, .52) : i == 2 ? vec3(.42, .060, .050) : i == 3 ? vec3(.060, .25, .115) : vec3(.60, .43, .070);
   float age = fract(sin(k.y * 91.7) * 437.5); c = mix(c, vec3(dot(c, vec3(.35, .5, .15))) * 1.1 + .05, .18 + .34 * age);                       // sun and wind have bleached some more than others
   float line = q.y * 13., ink = step(.38, fract(line)) * step(.30, h2(vec2(floor(q.x * 34.), floor(line)) + floor(k.y * 9.))) * step(.1, q.x) * step(q.x, .9) * step(.08, q.y) * step(q.y, .93); vec2 m = abs(q - vec2(.5, .48)); float seal = step(max(m.x, m.y * .9), .20); ink = mix(ink, step(.5, h2(floor(q * vec2(22., 24.)) + floor(k.y * 5.))) * step(max(m.x, m.y * .9), .18), seal);

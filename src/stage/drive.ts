@@ -1,5 +1,6 @@
 // Turns the scene-detection engine's output (date, latitude, live weather) into
 // light: where the sun and moon are, how bright and what colour everything is.
+import { bustle } from './walkers'
 import { directTransmission, normalizeWeather, unit } from '../core/lightTransport'
 import { clockLongitude, skyPositions } from '../core/ephemeris'
 import { clampLat } from '../core/sun'
@@ -66,6 +67,8 @@ export interface StageState {
   flames: number
   /** The tower glitters for the first five minutes of every hour after dark, until one in the morning. */
   sparkle: number
+  /** How busy the street is, 0..1. */
+  bustle: number
   clouds: { low: number; high: number; dark: number; base: number; shadow: number }
   cloudSun: RGB
   /** Light on ice cloud high up, where the sun sets later. Same as on the low cloud when absent. */
@@ -207,6 +210,7 @@ export function computeStage(scene: StageScene, date: Date, latitude: number, in
     lamps, rooms: Math.min(lamps, awake(hour, scene.city)), flow: scene.fountain ? smooth(-5, -1.5, w.temperatureC ?? 15) : 0, koi: scene.eaves ? smooth(4, 9, w.temperatureC ?? 15) * (1 - unit(w.snowCover)) : 0,
     // Little oil lamps are put out at dusk, on evenings dry and still enough for them, and burn down before midnight.
     sparkle: scene.sparkles && date.getMinutes() < 5 && (hour > 12 || hour < 1.6) ? smooth(0.6, 0.95, lamps) : 0,
+    bustle: scene.walkers ? bustle(hour, Math.min(1, rain + snow)) : 0,
     flames: hour > 12 ? smooth(0.55, 0.95, lamps) * (1 - smooth(22.5, 23.7, hour)) * (1 - smooth(0.01, 0.06, rain + snow)) * (1 - smooth(0.45, 0.7, unit(w.windSpeed))) : 0,
     clouds: { low: heaps, high, dark, base: mix(2300, 1050, unit(overcast * 0.6 + dark * 0.5)), shadow: smooth(0.12, 0.45, low) * (1 - smooth(0.7, 0.95, low)) * smooth(2, 12, sunEl) },
     // What we see low in the west hangs a few hundred kilometres nearer the sun.

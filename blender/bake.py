@@ -119,6 +119,8 @@ for m, tt, b in principled():
     d = tt.nodes.new('ShaderNodeCameraData'); a = tt.nodes.new('ShaderNodeMath'); a.operation = 'MULTIPLY'; a.inputs[1].default_value = .5; e = tt.nodes.new('ShaderNodeMath'); e.operation = 'LOGARITHM'; e.inputs[1].default_value = 15000.; h = tt.nodes.new('ShaderNodeCombineColor'); h.inputs[1].default_value = 1.; h.inputs[2].default_value = v
     tt.links.new(d.outputs['View Distance'], a.inputs[0]); tt.links.new(a.outputs[0], e.inputs[0]); tt.links.new(e.outputs[0], h.inputs[0]); tt.links.new(h.outputs[0], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = 1.
 if 'glass' in bpy.data.materials: next(n for n in bpy.data.materials['glass'].node_tree.nodes if n.type == 'MIX_SHADER').inputs[0].default_value = 0.
+c.use_light_tree = False
+for m in bpy.data.materials: m.cycles.emission_sampling = 'NONE'  # every surface now glows: seen, never searched for light, or the search tree alone takes 10 GB
 mode(); c.use_denoising = False; c.max_bounces = 0; c.use_adaptive_sampling = False; go('guide', 40)
 # which room each lit window belongs to, and how low each paving stone lies
 def show(pick):

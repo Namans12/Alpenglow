@@ -3,13 +3,14 @@ import type { StageState } from './drive'
 import type { Atmosphere } from './atmosphere'
 import { flagFlight, hazeGrey, luminance, swellHeight } from './drive'
 import { cityGlow, SKY_H, SKY_W } from './atmosphere'
-import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_CANAL, COMPOSE_GARDEN, COMPOSE_PADDY, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_SEA, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, PRAYER_FRAG, PRAYER_VERT, PRAYER_VERTS, RELIGHT, SPARK_FRAG, SPARK_VERT, SPRAY_FRAG, SPRAY_VERT, VERT } from './shaders'
+import { stroll, whereabouts, type WalkPlan, type Walker } from './walkers'
+import { AURORA, CLOUDS, COMPOSE, COMPOSE_VERT, COMPOSE_CALDERA, COMPOSE_CANAL, COMPOSE_GARDEN, COMPOSE_PADDY, COMPOSE_POND, COMPOSE_RIVER, COMPOSE_SEA, COMPOSE_WET, FALL_FRAG, FALL_STEPS, FALL_VERT, FIREFLY_FRAG, FIREFLY_VERT, FLAG_FRAG, FLAG_VERT, FLAG_VERTS, FLAME_FRAG, NOISE, PAIR, PETAL_FRAG, PETAL_VERT, PRAYER_FRAG, PRAYER_VERT, PRAYER_VERTS, RELIGHT, SPARK_FRAG, SPARK_VERT, SPRAY_FRAG, SPRAY_VERT, WALKER_FRAG, WALKER_VERT, VERT } from './shaders'
 import { KOI, koiAt } from './koi'
 
 type GL = WebGL2RenderingContext
 type Uniform = number | readonly number[]
 interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture[]; w: number; h: number }
-interface Meta { sea?: { box: number[]; size: [number, number]; dir: [number, number]; speed: number; strikes: number[][]; lamp: [number, number, number] }; sunScale: number; skyScale: number; lampScale: number; flames?: [x: number, y: number, size: number][]; flag?: [x: number, y: number, height: number, length: number]; flags?: number[][]; sparks?: [x: number, y: number][]; fountain?: { falls: number[][]; pools: [x: number, y: number, radius: number, eye: number][] } }
+interface Meta { sea?: { box: number[]; size: [number, number]; dir: [number, number]; speed: number; strikes: number[][]; lamp: [number, number, number] }; sunScale: number; skyScale: number; lampScale: number; flames?: [x: number, y: number, size: number][]; flag?: [x: number, y: number, height: number, length: number]; flags?: number[][]; sparks?: [x: number, y: number][]; walk?: WalkPlan; fountain?: { falls: number[][]; pools: [x: number, y: number, radius: number, eye: number][] } }
 export interface Frame { state: StageState & { atmosphere: Atmosphere }; version: number }
 export interface StageStats { frames: number; cpuMs: number; textureMB: number }
 
@@ -53,6 +54,7 @@ class Program {
       else gl.uniform4f(l, v[0], v[1], v[2], v[3])
     }
   }
+  int(k: string, v: number) { this.gl.uniform1i(this.at(k), v) }
   private at(k: string) {
     if (!this.loc.has(k)) this.loc.set(k, this.gl.getUniformLocation(this.p, k))
     return this.loc.get(k)!
@@ -105,6 +107,9 @@ export class StageRenderer {
   private prayerBuffer: WebGLBuffer | null = null
   private sparks: Program | null = null
   private sparkBuffer: WebGLBuffer | null = null
+  private folk: Program | null = null
+  private folkBuffer: WebGLBuffer | null = null
+  private crowd: Walker[] = []
   private spray: Program | null = null
   private sprayBuffer: WebGLBuffer | null = null
   private scale = 1
@@ -125,7 +130,7 @@ export class StageRenderer {
     const need = Math.max(window.innerWidth, window.innerHeight * scene.aspect) * Math.min(window.devicePixelRatio || 1, 1.5)
     const w = need <= 1500 ? 1600 : need <= 2050 ? 2048 : 2560
     this.size = { w, h: Math.round(w / scene.aspect) }
-    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : scene.sea ? COMPOSE_SEA : scene.paddies ? COMPOSE_PADDY(scene.paddies) : scene.boat ? COMPOSE_CANAL : COMPOSE)
+    const compose = new Program(gl, COMPOSE_VERT, scene.eaves ? COMPOSE_POND : scene.fountain ? COMPOSE_GARDEN : scene.deck ? COMPOSE_RIVER : scene.sea ? COMPOSE_SEA : scene.caldera ? COMPOSE_CALDERA(scene.caldera) : scene.paddies ? COMPOSE_PADDY(scene.paddies) : scene.boat ? COMPOSE_CANAL : COMPOSE)
     this.programs = { noise: new Program(gl, VERT, NOISE), pair: new Program(gl, VERT, PAIR), clouds: new Program(gl, VERT, CLOUDS), aurora: new Program(gl, VERT, AURORA), relight: new Program(gl, VERT, RELIGHT), compose, wet: scene.deck ? new Program(gl, COMPOSE_VERT, COMPOSE_WET) : compose, flies: new Program(gl, FIREFLY_VERT, FIREFLY_FRAG), petals: new Program(gl, PETAL_VERT, PETAL_FRAG), flames: new Program(gl, FIREFLY_VERT, FLAME_FRAG), flag: new Program(gl, FLAG_VERT, FLAG_FRAG), falls: new Program(gl, FALL_VERT, FALL_FRAG) }
     if (scene.sea) this.spray = new Program(gl, SPRAY_VERT, SPRAY_FRAG)
     gl.bindVertexArray(gl.createVertexArray())
@@ -138,6 +143,7 @@ export class StageRenderer {
     this.main = this.target(w, this.size.h, 2, gl.R11F_G11F_B10F)
     this.mirror = this.target(w / 2, Math.round(this.size.h / 2), 2, gl.R11F_G11F_B10F)
     this.prayers = scene.prayers ? new Program(gl, PRAYER_VERT, PRAYER_FRAG) : null
+    this.folk = scene.walkers ? new Program(gl, WALKER_VERT, WALKER_FRAG) : null
     this.sparks = scene.sparkles ? new Program(gl, SPARK_VERT, SPARK_FRAG) : null
     this.flyBuffer = gl.createBuffer()!
   }
@@ -150,7 +156,7 @@ export class StageRenderer {
     } catch (e) { if (!this.dead) this.onError?.(e as Error); return }
     if (this.dead) return
     this.pairUp('mirror_depth', 'mirror_alpha', 0.5)
-    if (this.scene.sea || this.scene.paddies) this.pairUp('water', 'surf', 1)
+    if (this.scene.sea || this.scene.paddies || this.scene.caldera) this.pairUp('water', 'surf', 1)
     const tick = (now: number) => {
       if (this.dead) return
       this.raf = requestAnimationFrame(tick)
@@ -165,8 +171,8 @@ export class StageRenderer {
 
   /** The layers this scene always needs. */
   private fixed(names: string[]) {
-    const { ground, rooms, flames, sea, paddies } = this.scene
-    return [...names.filter(n => n !== 'snow' || ground !== 'never'), ...(rooms ? ['windows'] : []), ...(flames ? ['flames'] : []), ...((sea || paddies) && names === FIXED ? ['surf'] : [])]
+    const { ground, rooms, flames, sea, paddies, caldera, walkers } = this.scene
+    return [...names.filter(n => n !== 'snow' || ground !== 'never'), ...(rooms ? ['windows'] : []), ...(flames ? ['flames'] : []), ...(walkers && names === FIXED ? ['folk', 'folk_shape'] : []), ...((sea || paddies || caldera) && names === FIXED ? ['surf'] : [])]
   }
 
   /** How the swell reaches these rocks: lag, distance, exposure and height, as four half floats a cell. */
@@ -244,7 +250,7 @@ export class StageRenderer {
     const job = (async () => {
       const res = await fetch(name === 'moon' ? '/stage/moon.webp' : `${this.scene.dir}/${name}.webp`)
       if (!res.ok) throw new Error(`Missing stage layer ${name}`)
-      const mirror = name.startsWith('mirror_'), k = mirror ? 0.5 : 1, small = name === 'glow' || name === 'moon'
+      const mirror = name.startsWith('mirror_'), k = mirror ? 0.5 : 1, folk = name.startsWith('folk'), small = name === 'glow' || name === 'moon' || folk
       const bmp = await createImageBitmap(await res.blob(), {
         premultiplyAlpha: 'none', colorSpaceConversion: 'none',
         ...(this.size.w < 2560 && !small ? { resizeWidth: Math.round(this.size.w * k), resizeHeight: Math.round(this.size.h * k), resizeQuality: 'high' as const } : {}),
@@ -252,8 +258,9 @@ export class StageRenderer {
       if (this.dead) { bmp.close(); return }
       const { gl } = this, t = this.newTexture(), color = COLOR.has(name.replace('mirror_', '')) || (name === 'veg' && !!(this.scene.fountain || this.scene.boat))
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, color ? gl.RGB8 : gl.R8, color ? gl.RGB : gl.RED, gl.UNSIGNED_BYTE, bmp)
-      this.bytes += bmp.width * bmp.height * (color ? 4 : 1)
+      if (folk) gl.texImage2D(gl.TEXTURE_2D, 0, name === 'folk' ? gl.RGBA8 : gl.RG8, name === 'folk' ? gl.RGBA : gl.RG, gl.UNSIGNED_BYTE, bmp)
+      else gl.texImage2D(gl.TEXTURE_2D, 0, color ? gl.RGB8 : gl.R8, color ? gl.RGB : gl.RED, gl.UNSIGNED_BYTE, bmp)
+      this.bytes += bmp.width * bmp.height * (color || name === 'folk' ? 4 : folk ? 2 : 1)
       bmp.close(); this.tex.set(name, t)
     })().finally(() => this.pending.delete(name))
     this.pending.set(name, job)
@@ -373,6 +380,7 @@ export class StageRenderer {
     }, { uSky: this.skyTex, uDirect: this.main.tex[0], uAmbientT: this.main.tex[1], uAlpha: T('alpha'), uDepth: T('depth'), uWater: T('water'), uVeg: T('veg'), uMDirect: this.mirror.tex[0], uMAmbient: this.mirror.tex[1], uMDepth: T('mirror_depth'), uCloudA: a.t.tex[0], uCloudB: b.t.tex[0], uGlow: T('glow'), uAurora: this.aurora?.tex[0] ?? this.skyTex, uMoonTex: T('moon'), ...(scene.sea ? { uSwell: T('swell') } : {}) }, this.volume)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (scene.flag && this.meta.flag) this.drawFlag(s, scene.flag, this.meta.flag, crop, dt * (this.calm ? 0.35 : 1))
+    if (this.folk && this.meta.walk) this.drawWalkers(s, this.meta.walk, crop, dt)
     if (this.sparks && s.sparkle > 0.01 && this.meta.sparks?.length) this.drawSparks(s, this.meta.sparks, crop, h)
     if (this.prayers && this.meta.flags?.length) this.drawPrayers(s, this.meta.flags, crop, dt * (this.calm ? 0.35 : 1))
     if (s.flow > 0.02 && this.meta.fountain) this.drawFalls(s, this.meta.fountain.falls, crop)
@@ -422,6 +430,24 @@ export class StageRenderer {
   }
 
   /** Prayer flags: all of them in one draw, a gust running along each line. */
+  /** The far ones first, so that the near ones pass in front. */
+  private drawWalkers(s: StageState, plan: WalkPlan, crop: number[], dt: number) {
+    const folk = this.tex.get('folk'), shape = this.tex.get('folk_shape'); if (!folk || !shape) return
+    const { gl } = this; stroll(this.crowd, plan, dt, Math.round(s.bustle * (this.scene.walkers ?? 0)), s.rain > 0.12)
+    const all = this.crowd.filter(w => w.gone >= 0).map(w => ({ w, at: whereabouts(w, plan) })).sort((a, b) => b.at.y - a.at.y); if (!all.length) return
+    const cells = plan.people * 3 * plan.frames, data = all.flatMap(({ w, at }) => { // person, view, moment of the stride; the umbrellas come after them
+      const cell = (n: number, flip: boolean) => [at.x, at.y, w.size, flip ? 1 : 0, n % plan.cols, Math.floor(n / plan.cols), w.shade, 0]
+      const one = cell((w.who * 3 + at.view) * plan.frames + Math.floor(at.step * plan.frames) % plan.frames, at.flip)
+      return w.brolly && plan.umbrellas ? [...one, ...cell(cells + w.who % plan.umbrellas, at.flip)] : one
+    })
+    this.folkBuffer ??= gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.folkBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW)
+    for (const at of [0, 1]) { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 32, at * 16); gl.vertexAttribDivisor(at, 1) }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    this.folk!.use({ uCrop: crop, uView: this.view(), uCell: plan.cell, uGrid: [plan.cols, plan.rows], uFogColor: s.fogColor, uExposure: s.exposure, uAir: s.fog * s.fog * 0.02 + s.fog * 1.4e-3, uWet: s.wet },
+      { uDirect: this.main.tex[0], uAmbientT: this.main.tex[1], uAlbedo: this.tex.get('albedo')!, uFolk: folk, uShape: shape, uDepth: this.tex.get('depth')! })
+    for (const pass of s.wet > 0.05 ? [0, 1, 2] : [0, 2]) { this.folk!.int('uPass', pass); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, data.length / 8) }
+    gl.disable(gl.BLEND); for (const at of [0, 1]) { gl.vertexAttribDivisor(at, 0); gl.disableVertexAttribArray(at) }
+  }
   private drawPrayers(s: StageState, flags: number[][], crop: number[], dt: number) {
     const { gl } = this, t = this.clock, wind = s.wind * (0.8 + 0.2 * Math.sin(t * 0.31) + 0.15 * Math.sin(t * 0.83 + 2)), { stream, shake, pace } = flagFlight(wind), to = (s.windDir < 0 ? -1 : 1) * Math.max(0.5, Math.sqrt(Math.abs(s.windDir)))
     this.flutter += dt * pace; this.way += (to - this.way) * Math.min(1, dt * 0.8)
@@ -429,7 +455,7 @@ export class StageRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.prayerBuffer)
     for (const at of [0, 1]) { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 32, at * 16); gl.vertexAttribDivisor(at, 1) }
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-    this.prayers!.use({ uCrop: crop, uAspect: this.scene.aspect, uPhase: this.flutter, uLift: stream, uShake: shake, uWay: this.way, uTime: t, uExposure: s.exposure, uAir: s.fog * s.fog * 0.02 + s.fog * 1.4e-3, uWet: s.wet, uFogColor: s.fogColor,
+    this.prayers!.use({ uCrop: crop, uPx: crop[2] / gl.drawingBufferWidth, uAspect: this.scene.aspect, uPhase: this.flutter, uLift: stream, uShake: shake, uWay: this.way, uTime: t, uExposure: s.exposure, uAir: s.fog * s.fog * 0.02 + s.fog * 1.4e-3, uWet: s.wet, uFogColor: s.fogColor,
       uAmb: s.skyFront.map((x, k) => (x + s.skyBack[k]) * 0.5), uSunlit: s.key.map(x => x * 0.62), uLit: [1, 0.62, 0.3].map(x => x * s.lamps * 0.06 / s.exposure) })
     gl.drawArraysInstanced(gl.TRIANGLES, 0, PRAYER_VERTS, flags.length); gl.disable(gl.BLEND)
     for (const at of [0, 1]) { gl.vertexAttribDivisor(at, 0); gl.disableVertexAttribArray(at) }
