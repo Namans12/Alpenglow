@@ -587,7 +587,7 @@ float lace(vec2 p, float much, float foot){
 uniform vec4 uBeam, uLampAt; // turn, strength, air, sine of the dip; where the lamp stands
 vec3 beams(vec3 dir, float dist, float solid, vec2 uv){
   vec3 L = uLampAt.xyz; float I = 0., r = length(L), face = -1.; vec3 back = -L / r; if (dist > r - 7. && dist < r + 40.) dist = r; // the tower itself: one clean distance for all of it
-  for (int i = 0; i < 4; i++) { float a = uBeam.x + float(i) * 1.5707963; vec3 B = vec3(sin(a), uBeam.w, cos(a)); float b = dot(dir, B), d = -dot(dir, L), e = -dot(B, L), q = max(1. - b * b, .0012), s = (e - b * d) / q, t = (b * e - d) / q; face = max(face, dot(B, back));
+  for (int i = 0; i < 4; i++) { float a = uBeam.x + float(i) * 1.5707963; vec3 B = vec3(sin(a), uBeam.w, cos(a)); float b = dot(dir, B), d = -dot(dir, L), e = -dot(B, L), q = 1. - b * b + .0005, s = (e - b * d) / q, t = (b * e - d) / q; face = max(face, dot(B, back));
     if (s > 0. && t > 0.) { vec3 v = L + B * s - dir * t; float w = .55 + .020 * s; I += exp(-dot(v, v) / (2. * w * w)) / (w * sqrt(q)) * exp(-s * (.0012 + .012 * uBeam.z)) * smoothstep(.2, 1.3, s) * (.55 + 1.5 * smoothstep(.2, -1., b)) * mix(1., smoothstep(-4., 8., dist - t), solid); } }
   vec2 at = vec2(.5 + L.x / L.z / (2. * uView.x), uView.z - L.y / L.z * uView.y / (2. * uView.x)); float o_ = length((uv - at) * vec2(uView.y, 1.)), f = smoothstep(.965, 1., face);
   return vec3(1., .87, .66) * uBeam.y * (I * (.10 + 1.1 * uBeam.z) + (.03 + f * f) * (.9 * exp(-o_ * 170.) + .10 * exp(-o_ * 26.) + .022 * exp(-o_ * 6.)) * 5.);
