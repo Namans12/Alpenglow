@@ -93,6 +93,7 @@ def view(v):
         if n == 'lamps':
             ref = read(f'{src}/main/lamps.exr')('Combined', 'RGB').max(-1); meta['lampScale'] = float(np.percentile(ref[ref > .002], 99.85 if city else 98.5))
             if os.path.exists(f'{src}/../lamps.json'): meta['lampScale'] = json.load(open(f'{src}/../lamps.json'))['scale']  # street lamps must outshine the walls they light
+            if v == 'main' and os.path.exists(f'{src}/../lamps.json') and json.load(open(f'{src}/../lamps.json')).get('murky'): x = x * (1 - np.clip(read(f'{src}/main/water.exr')('Combined', 'RGB')[..., :1], 0, 1))  # silty water: no lamp reaches its bed
             y = x / meta['lampScale']; y = y / np.maximum(y.max(-1, keepdims=True), 1)  # a bulb too bright to show keeps its colour
             if v == 'main':
                 z = np.minimum(y, 2)[:y.shape[0] // 8 * 8].reshape(y.shape[0] // 8, 8, y.shape[1] // 8, 8, 3).mean((1, 3)); out = np.zeros_like(z)
@@ -118,6 +119,10 @@ fo = f'{src}/../fountain.json'
 if os.path.exists(fo): meta['fountain'] = json.load(open(fo))  # its falling water and its pools
 fg = f'{src}/../flag.json'
 if os.path.exists(fg): meta['flag'] = json.load(open(fg))  # where the flag hangs: x, y, height, length
+fs = f'{src}/../flags.json'
+if os.path.exists(fs): meta['flags'] = json.load(open(fs))  # prayer flags: ends of the top edge, length, colour, phase, metres away
+fk = f'{src}/../sparks.json'
+if os.path.exists(fk): meta['sparks'] = json.load(open(fk))  # flash lamps on the tower
 sj = f'{src}/../sea.json'
 if os.path.exists(sj): meta['sea'] = json.load(open(sj)); __import__('shutil').copy(f'{src}/../sea.bin', f'{dest}/sea.bin')  # how the swell comes in
 if only != ['mirror']: json.dump(meta, open(f'{dest}/meta.json', 'w')); print('PACKED', meta, sum(os.path.getsize(x) for x in glob.glob(dest + '/*')) / 1e6, 'MB')

@@ -627,6 +627,37 @@ void main(){
   o = vec4(tone(mix(uFogColor, lit, uKeep) * uExposure), edge);
 }`
 
+/** Flash lamps on a far tower: each goes off for a moment, again and again, at its own times. */
+export const SPARK_VERT = `#version 300 es
+layout(location=0) in vec2 a; uniform vec4 uCrop; uniform float uPx, uTime; out float v; float h(float n){ return fract(sin(n * 12.9898) * 43758.5453); }
+void main(){ float id = float(gl_VertexID), rate = .9 + 1.3 * h(id + 3.), turn = uTime * rate + h(id) * 7., n = floor(turn), f = fract(turn); v = step(h(n * 1.7 + id * 3.1), .55) * smoothstep(0., .04, f) * (1. - smoothstep(.05, .17, f)) * (.5 + .8 * h(id * 7. + n));
+  vec2 uv = (a + (vec2(h(id + n), h(id * 2. + n)) - .5) * .003 - uCrop.xy) / uCrop.zw; gl_Position = v > .01 ? vec4(uv.x * 2. - 1., 1. - uv.y * 2., 0., 1.) : vec4(2., 2., 2., 1.); gl_PointSize = uPx; }`
+export const SPARK_FRAG = HEAD + `in float v; uniform float uPower; out vec4 o; void main(){ float r = length(gl_PointCoord - .5) * 2.; o = vec4(vec3(1., .97, .90) * (exp(-r * r * 22.) * 1.5 + exp(-r * 4.5) * .30 * smoothstep(1., .5, r)) * v * uPower, 0.); }`
+
+/** Prayer flags on a line: each cloth hangs from its top edge, lifts with the gust that is passing along the line, and ripples. */
+export const PRAYER_VERTS = 6 * 8 * 6
+export const PRAYER_VERT = `#version 300 es
+layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform vec4 uCrop; uniform float uAspect, uPhase, uLift, uShake, uWay, uTime; out vec2 q; out float fold; flat out vec3 k; // a: the ends of the top edge; b: length, colour, phase, metres away
+void main(){
+  int c = gl_VertexID / 6, n = gl_VertexID % 6; q = (vec2(c % 6, c / 6) + vec2(n == 1 || n == 2 || n == 4, n == 2 || n == 4 || n == 5)) / vec2(6., 8.); float len = b.x, along = a.x * 9.;
+  float gust = .5 + .5 * sin(uTime * 1.1 - along * uWay + b.z * .25), lift = clamp(uLift * (.55 + .75 * gust) + .05 * sin(uTime * .9 + b.z), 0., 1.) * 1.25, w = q.y * 5.2 - uPhase - along * 1.5 * uWay + b.z + q.x * 1.7; float deep = q.y * q.y * .5 + q.y * .5;
+  vec2 top = mix(a.xy, a.zw, q.x); top.y += len * (.05 * sin(q.x * 3.1416) + uShake * .07 * sin(uTime * 3.1 - along * 2.));                    // the cloth sags between its two stitches, and the line jumps
+  vec2 hang = vec2(sin(lift) * .80 * uWay + .05 * sin(b.z * 3.), cos(lift)) * deep, side = vec2(hang.y, -hang.x); hang += side * mix(.03, .11, uShake) * sin(w); hang.x += (q.x - .5) * .10 * q.y * sin(b.z * 5. + uTime * .7) + .04 * sin(w * .7 + q.x * 3.) * q.y;
+  fold = cos(w) * (.25 + .75 * uShake) * smoothstep(0., .35, q.y) + .35 * sin(q.x * 9. + b.z * 4.) * q.y * (1. - uShake); k = b.yzw;
+  vec2 p = top + hang * len * vec2(1., uAspect), uv = (p - uCrop.xy) / uCrop.zw; gl_Position = vec4(uv.x * 2. - 1., 1. - uv.y * 2., 0., 1.);
+}`
+export const PRAYER_FRAG = HEAD + `in vec2 q; in float fold; flat in vec3 k; uniform vec3 uAmb, uSunlit, uLit, uFogColor; uniform float uExposure, uAir, uWet; out vec4 o;` + TONE + `
+float h2(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main(){
+  vec2 w = max(fwidth(q), vec2(1e-4)), e = min(q, 1. - q) / w; float edge = clamp(e.x + .3, 0., 1.) * clamp(min(e.y, q.y / w.y + 1.) + .3, 0., 1.);
+  int i = int(k.x + .5); vec3 c = i == 0 ? vec3(.075, .135, .36) : i == 1 ? vec3(.58, .56, .52) : i == 2 ? vec3(.42, .060, .050) : i == 3 ? vec3(.060, .25, .115) : vec3(.60, .43, .070);
+  float age = fract(sin(k.y * 91.7) * 437.5); c = mix(c, vec3(dot(c, vec3(.35, .5, .15))) * 1.1 + .05, .18 + .34 * age);                       // sun and wind have bleached some more than others
+  float line = q.y * 13., ink = step(.38, fract(line)) * step(.30, h2(vec2(floor(q.x * 34.), floor(line)) + floor(k.y * 9.))) * step(.1, q.x) * step(q.x, .9) * step(.08, q.y) * step(q.y, .93); vec2 m = abs(q - vec2(.5, .48)); float seal = step(max(m.x, m.y * .9), .20); ink = mix(ink, step(.5, h2(floor(q * vec2(22., 24.)) + floor(k.y * 5.))) * step(max(m.x, m.y * .9), .18), seal);
+  c *= 1. - .42 * ink * smoothstep(.030, .012, w.y); c *= 1. - .35 * uWet;                                                                    // woodblock prayers, where they are near enough to read
+  float hem = smoothstep(.05, .0, min(q.x, 1. - q.x)) * .18 + smoothstep(.06, .0, q.y) * .25; c *= 1. - hem;
+  vec3 lit = c * (uAmb * (1. + .30 * fold) + uSunlit * (.58 + .42 * fold) + uLit * step(k.z, 30.) * (.8 + .3 * fold)); o = vec4(tone(mix(uFogColor, lit, exp(-k.z * uAir)) * uExposure), edge * .97);
+}`
+
 /** Threads of water falling in an arc: a string of beads that keep their shape on the way down. */
 export const FALL_STEPS = 10
 export const FALL_VERT = `#version 300 es

@@ -93,6 +93,7 @@ if 'nosnow' not in S and not os.path.exists(f'{out}/snow.exr'):
             q = tt.nodes.new('ShaderNodeMath'); q.operation = 'MULTIPLY_ADD'; q.inputs[1].default_value = .5; tt.links.new(n.outputs[0], q.inputs[0]); tt.links.new(x.outputs[2], q.inputs[2]); r = tt.nodes.new('ShaderNodeMapRange'); r.interpolation_type = 'SMOOTHSTEP'
             lo = {'mountain': .78, 'ground': .5}.get(m.name, .32 if 'twig' in m.name else .55); r.inputs[1].default_value = lo; r.inputs[2].default_value = lo + .3; tt.links.new(q.outputs[0], r.inputs[0])
             z = tt.nodes.new('ShaderNodeSeparateXYZ'); tt.links.new(g.outputs['Position'], z.inputs[0]); dry = tt.nodes.new('ShaderNodeMapRange'); dry.inputs[1].default_value = S.get('snowline', 0.); dry.inputs[2].default_value = .06 + 1.8 * S.get('snowline', 0.); tt.links.new(z.outputs[2], dry.inputs[0])
+            if 'snowall' in S: dry.inputs[1].default_value, dry.inputs[2].default_value = -1e5, -9e4  # no water here: snow lies in the valley below us as well
             if m.get('tread'):  # a road: wheels have worn two pairs of tracks through the snow, with slush along their edges. Its hollows lie below 0, so height says nothing here
                 def op(kind, a, b_=0., c_=0.):
                     o_ = tt.nodes.new('ShaderNodeMath'); o_.operation = kind

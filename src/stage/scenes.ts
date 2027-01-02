@@ -53,6 +53,10 @@ export interface StageScene {
   rooms?: boolean
   /** Colour of the flag that flies in it, in linear light; where it hangs is in meta.json. */
   flag?: [number, number, number]
+  /** Lines of prayer flags that show the wind; where they hang is in meta.json. */
+  prayers?: boolean
+  /** A tower with twenty thousand flash lamps: where some of them sit is in meta.json. They go off for five minutes on the hour. */
+  sparkles?: boolean
   /** Has a layer lit by open flames, and their places in meta.json. */
   flames?: boolean
   fireflies?: boolean
@@ -173,7 +177,17 @@ export const LIGHTHOUSE: StageScene = {
   hfov: 64, horizon: 0.39, eyeHeight: 16, focusX: 0.47, chimney: null, air: 1, shore: undefined, clock: 'right', rooms: true, daylight: 1.25, sea: true,
   home: { name: 'Mull of Galloway, Scotland', latitude: 54.635, longitude: -4.857, zone: 'Europe/London', months: [5, 15] }, ground: 'follow', fireflies: false,
 }
-export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS, BALI_TERRACES, LIGHTHOUSE]
+/** An invented canal, like those of the Grachtengordel. */
+export const AMSTERDAM_CANAL: StageScene = {
+  ...LAKE_CABIN, id: 'amsterdam-canal', label: 'Amsterdam canal', dir: '/stage/amsterdam-summer',
+  seasons: { summer: '/stage/amsterdam-summer', autumn: '/stage/amsterdam-autumn', winter: '/stage/amsterdam-winter' }, cover: 'autumn',
+  // Elms leaf out around 20 April, are golden from the second week of October and bare by the last week of November.
+  calendar: [[1, 'winter'], [110, 'summer'], [283, 'autumn'], [329, 'winter']],
+  falling: { autumn: [0.46, 0.31, 0.06, 1.1] },
+  hfov: 64, horizon: 0.49, eyeHeight: 2.9, focusX: 0.55, chimney: null, air: 1.1, shore: undefined, clock: 'right', rooms: true, daylight: 1.3, boat: 1.75, streetlit: 0.15,
+  home: { name: 'Amsterdam', latitude: 52.37, longitude: 4.89, zone: 'Europe/Amsterdam', months: [4, 18] }, ground: 'follow', fireflies: false,
+}
+export const SCENES = [LAKE_CABIN, NORDIC_FJORD, FUJI_LAKE, INDIA_LANE, NEW_YORK, ITALIAN_VILLA, KYOTO_GARDEN, UDAIPUR_LAKE, MAPLE_STREET, KERALA_BACKWATERS, BALI_TERRACES, LIGHTHOUSE, AMSTERDAM_CANAL]
 export const sceneById = (id: string | null | undefined) => SCENES.find(s => s.id === id) ?? LAKE_CABIN
 
 /** Days since the start of the year, from 1, by the viewer's calendar. */
